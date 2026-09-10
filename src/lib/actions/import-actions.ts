@@ -5,17 +5,6 @@ import { requireAdmin } from "@/lib/auth-helpers";
 import { parseCsv, csvRowsToObjects } from "@/lib/csv";
 import { revalidatePath } from "next/cache";
 
-export const IMPORT_COLUMNS = [
-  "Account Name",
-  "Segment",
-  "Owner Email",
-  "Sponsor",
-  "TTM Revenue",
-  "Searches Completed",
-  "Last Placement Date",
-  "Notes",
-] as const;
-
 export type ImportRowResult = {
   row: Record<string, string>;
   errors: string[];

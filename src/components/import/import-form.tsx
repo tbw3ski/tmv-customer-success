@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState } from "react";
-import { previewImportAction, commitImportAction, IMPORT_COLUMNS, type ImportPreviewState } from "@/lib/actions/import-actions";
+import { previewImportAction, commitImportAction, type ImportPreviewState } from "@/lib/actions/import-actions";
+import { IMPORT_COLUMNS } from "@/lib/import-columns";
 import { Badge } from "@/components/ui/badge";
 
 export function ImportForm() {

@@ -20,7 +20,7 @@ export type IndicatorBreakdownEntry = {
 
 export type HealthBreakdown = {
   indicators: IndicatorBreakdownEntry[];
-  missingIndicatorKeys: string[];
+  missingIndicatorLabels: string[];
 };
 
 export type HealthResult = {
@@ -49,9 +49,9 @@ export function computeHealth(
 
   const presentWeightSum = present.reduce((sum, i) => sum + i.weight, 0);
 
-  const missingIndicatorKeys = activeIndicators
+  const missingIndicatorLabels = activeIndicators
     .filter((i) => !present.includes(i))
-    .map((i) => i.key);
+    .map((i) => i.label);
 
   const indicatorEntries: IndicatorBreakdownEntry[] = activeIndicators.map((indicator) => {
     const value = currentValueByIndicatorId.get(indicator.id) ?? "MISSING";
@@ -75,7 +75,7 @@ export function computeHealth(
     return {
       compositeScore: null,
       tierKey: null,
-      breakdown: { indicators: indicatorEntries, missingIndicatorKeys },
+      breakdown: { indicators: indicatorEntries, missingIndicatorLabels },
     };
   }
 
@@ -87,7 +87,7 @@ export function computeHealth(
   return {
     compositeScore,
     tierKey: tier?.key ?? sortedTiers[sortedTiers.length - 1]?.key ?? null,
-    breakdown: { indicators: indicatorEntries, missingIndicatorKeys },
+    breakdown: { indicators: indicatorEntries, missingIndicatorLabels },
   };
 }
 

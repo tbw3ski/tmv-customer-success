@@ -97,9 +97,9 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                   </form>
                 </div>
               ))}
-              {health?.breakdown.missingIndicatorKeys.length ? (
+              {health?.breakdown.missingIndicatorLabels.length ? (
                 <p className="text-xs text-amber-700 dark:text-amber-400">
-                  Missing data for: {health.breakdown.missingIndicatorKeys.join(", ")} — weights above were renormalized across the remaining indicators.
+                  Missing data for: {health.breakdown.missingIndicatorLabels.join(", ")} — weights above were renormalized across the remaining indicators.
                 </p>
               ) : null}
             </CardBody>

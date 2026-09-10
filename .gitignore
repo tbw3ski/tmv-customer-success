@@ -43,5 +43,5 @@ next-env.d.ts
 
 /src/generated/prisma
 
-# Claude Code local session settings (permission approvals) — not shared
-.claude/settings.local.json
+# Claude Code local session config (permission approvals, dev-preview launch config) — not shared
+.claude/
