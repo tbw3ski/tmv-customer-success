@@ -17,7 +17,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
-      <h1 className="text-xl font-semibold">Portfolio overview</h1>
+      <h1 className="font-display text-2xl text-brand-navy dark:text-white">Portfolio overview</h1>
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatTile label="Accounts" value={overview.accountCount} />

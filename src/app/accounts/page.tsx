@@ -25,7 +25,7 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-6">
-      <h1 className="text-xl font-semibold">Accounts</h1>
+      <h1 className="font-display text-2xl text-brand-navy dark:text-white">Accounts</h1>
 
       <form className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <FilterField label="Search">
@@ -72,7 +72,7 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
             ))}
           </select>
         </FilterField>
-        <button type="submit" className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900">
+        <button type="submit" className="rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light dark:bg-brand-gold dark:text-brand-navy">
           Apply
         </button>
         <Link href="/accounts" className="text-sm text-slate-500 hover:text-slate-900 dark:hover:text-white">

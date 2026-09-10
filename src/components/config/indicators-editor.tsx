@@ -60,7 +60,7 @@ export function IndicatorsEditor({ indicators }: { indicators: IndicatorDef[] })
       <button
         type="submit"
         disabled={pending}
-        className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+        className="rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light disabled:opacity-50 dark:bg-brand-gold dark:text-brand-navy"
       >
         {pending ? "Saving…" : "Save indicators"}
       </button>

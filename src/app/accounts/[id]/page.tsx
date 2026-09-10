@@ -42,7 +42,7 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-semibold">{account.name}</h1>
+          <h1 className="font-display text-2xl text-brand-navy dark:text-white">{account.name}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             {account.segment.label} · Owner {account.owner.name} · {currency(account.ttmRevenue)} TTM
             {account.sponsor && <> · Sponsor {account.sponsor.name}</>}
@@ -91,7 +91,7 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                       <option value="MISSING">Missing / uncertain</option>
                     </select>
                     <input name="note" placeholder="Note (optional)" className="flex-1 min-w-[8rem] rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
-                    <button type="submit" className="rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900">
+                    <button type="submit" className="rounded-md bg-brand-navy px-2 py-1 text-xs font-medium text-white hover:bg-brand-navy-light dark:bg-brand-gold dark:text-brand-navy">
                       Record
                     </button>
                   </form>
@@ -153,7 +153,7 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                     </option>
                   ))}
                 </select>
-                <button type="submit" className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900">
+                <button type="submit" className="rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light dark:bg-brand-gold dark:text-brand-navy">
                   Add task
                 </button>
               </form>
@@ -261,7 +261,7 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                   <input type="checkbox" name="dropped" defaultChecked={account.dropped} />
                   Dropped relationship (overrides computed health tier)
                 </label>
-                <button type="submit" className="w-full rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900">
+                <button type="submit" className="w-full rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light dark:bg-brand-gold dark:text-brand-navy">
                   Save
                 </button>
               </form>

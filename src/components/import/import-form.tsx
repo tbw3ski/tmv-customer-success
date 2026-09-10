@@ -22,7 +22,7 @@ export function ImportForm() {
         <input type="file" name="file" accept=".csv,text/csv" className="block text-sm" />
         <p className="text-xs text-slate-500">— or paste CSV below —</p>
         <textarea name="csvText" rows={6} placeholder="Account Name,Segment,Owner Email,Sponsor,TTM Revenue,Searches Completed,Last Placement Date,Notes" className="w-full rounded-md border border-slate-300 px-2 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-800" />
-        <button type="submit" disabled={previewPending} className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900">
+        <button type="submit" disabled={previewPending} className="rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light disabled:opacity-50 dark:bg-brand-gold dark:text-brand-navy">
           {previewPending ? "Validating…" : "Preview"}
         </button>
       </form>
@@ -61,7 +61,7 @@ export function ImportForm() {
               <button
                 type="submit"
                 disabled={hasErrors || commitPending}
-                className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+                className="rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light disabled:opacity-50 dark:bg-brand-gold dark:text-brand-navy"
               >
                 {commitPending ? "Importing…" : hasErrors ? "Fix errors before importing" : `Import ${state.results.length} accounts`}
               </button>
