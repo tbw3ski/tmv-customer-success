@@ -1,0 +1,139 @@
+import { requireUser } from "@/lib/auth-helpers";
+import { getFilterOptions, getFilteredAccounts } from "@/lib/accounts-data";
+import { Badge } from "@/components/ui/badge";
+import { tierColorClasses } from "@/lib/tier-style";
+import Link from "next/link";
+
+function currency(value: number) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
+}
+
+export default async function AccountsPage({ searchParams }: PageProps<"/accounts">) {
+  await requireUser();
+  const params = await searchParams;
+  const get = (key: string) => (typeof params[key] === "string" ? (params[key] as string) : undefined);
+
+  const filters = {
+    segmentKey: get("segment"),
+    tierKey: get("tier"),
+    ownerId: get("owner"),
+    sponsorId: get("sponsor"),
+    search: get("q"),
+  };
+
+  const [options, rows] = await Promise.all([getFilterOptions(), getFilteredAccounts(filters)]);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-6">
+      <h1 className="text-xl font-semibold">Accounts</h1>
+
+      <form className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <FilterField label="Search">
+          <input name="q" defaultValue={filters.search} placeholder="Account name…" className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+        </FilterField>
+        <FilterField label="Segment">
+          <select name="segment" defaultValue={filters.segmentKey ?? ""} className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+            <option value="">All</option>
+            {options.segments.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Health">
+          <select name="tier" defaultValue={filters.tierKey ?? ""} className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+            <option value="">All</option>
+            {options.tiers.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.label}
+              </option>
+            ))}
+            <option value="DROPPED">Dropped</option>
+          </select>
+        </FilterField>
+        <FilterField label="Owner">
+          <select name="owner" defaultValue={filters.ownerId ?? ""} className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+            <option value="">All</option>
+            {options.owners.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Sponsor">
+          <select name="sponsor" defaultValue={filters.sponsorId ?? ""} className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+            <option value="">All</option>
+            {options.sponsors.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <button type="submit" className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900">
+          Apply
+        </button>
+        <Link href="/accounts" className="text-sm text-slate-500 hover:text-slate-900 dark:hover:text-white">
+          Clear
+        </Link>
+      </form>
+
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <table className="w-full text-sm">
+          <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <tr>
+              <th className="px-4 py-2">Account</th>
+              <th className="px-4 py-2">Segment</th>
+              <th className="px-4 py-2">Health</th>
+              <th className="px-4 py-2">Owner</th>
+              <th className="px-4 py-2">Sponsor</th>
+              <th className="px-4 py-2">TTM revenue</th>
+              <th className="px-4 py-2">Next action due</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ account, health }) => {
+              const tier = options.tiers.find((t) => t.key === health?.displayTierKey);
+              const isDropped = health?.displayTierKey === "DROPPED";
+              return (
+                <tr key={account.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50">
+                  <td className="px-4 py-2">
+                    <Link href={`/accounts/${account.id}`} className="font-medium text-slate-900 hover:underline dark:text-slate-100">
+                      {account.name}
+                    </Link>
+                  </td>
+                  <td className="px-4 py-2">{account.segment.label}</td>
+                  <td className="px-4 py-2">
+                    {isDropped ? (
+                      <Badge colorClasses={tierColorClasses("slate")}>Dropped</Badge>
+                    ) : tier ? (
+                      <Badge colorClasses={tierColorClasses(tier.color)}>{tier.label}</Badge>
+                    ) : (
+                      <Badge colorClasses={tierColorClasses("slate")}>Unscored</Badge>
+                    )}
+                  </td>
+                  <td className="px-4 py-2">{account.owner.name}</td>
+                  <td className="px-4 py-2">{account.sponsor?.name ?? "—"}</td>
+                  <td className="px-4 py-2">{currency(account.ttmRevenue)}</td>
+                  <td className="px-4 py-2">{account.nextActionDueDate ? new Date(account.nextActionDueDate).toLocaleDateString() : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {rows.length === 0 && <p className="p-4 text-sm text-slate-500">No accounts match these filters.</p>}
+      </div>
+    </div>
+  );
+}
+
+function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+      {label}
+      {children}
+    </label>
+  );
+}

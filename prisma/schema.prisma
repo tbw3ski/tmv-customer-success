@@ -1,0 +1,216 @@
+// TMV Customer Success & Account Health — data model
+// See README.md for architecture notes and the health-scoring design.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  ACCOUNT_OWNER
+}
+
+enum ScoreValue {
+  RED
+  YELLOW
+  GREEN
+  MISSING
+}
+
+enum TaskStatus {
+  OPEN
+  DONE
+  SNOOZED
+}
+
+enum ActivityType {
+  NOTE
+  EMAIL
+  MEETING
+  SLACK
+  SCORE_CHANGE
+  TASK_COMPLETED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(ACCOUNT_OWNER)
+  createdAt    DateTime @default(now())
+
+  ownedAccounts   Account[]        @relation("AccountOwner")
+  nextActionFor   Account[]        @relation("AccountNextActionOwner")
+  scoresGiven     IndicatorScore[]
+  activityEntries ActivityEntry[]
+  tasksOwned      Task[]
+}
+
+model Sponsor {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  notes     String?
+  createdAt DateTime @default(now())
+
+  accounts Account[]
+}
+
+model SegmentDef {
+  id           String  @id @default(cuid())
+  key          String  @unique // e.g. "HIGH" | "MEDIUM" | "LOW"
+  label        String
+  sortOrder    Int
+  criteriaText String
+
+  accounts  Account[]
+  playbooks Playbook[]
+}
+
+model HealthTierDef {
+  id        String @id @default(cuid())
+  key       String @unique // e.g. "EXCELLENT" | "OK" | "NEEDS_WORK" | "BAD"
+  label     String
+  minScore  Float // inclusive lower bound on composite score (0-1)
+  sortOrder Int
+  color     String // token used by the UI, e.g. "green" | "yellow" | "red"
+
+  playbooks Playbook[]
+}
+
+model IndicatorDef {
+  id               String  @id @default(cuid())
+  key              String  @unique
+  label            String
+  description      String?
+  weight           Float // 0-1; active indicators' weights should sum to 1
+  sortOrder        Int
+  active           Boolean @default(true)
+  redDefinition    String  @default("")
+  yellowDefinition String  @default("")
+  greenDefinition  String  @default("")
+
+  scores IndicatorScore[]
+}
+
+model Account {
+  id                String    @id @default(cuid())
+  name              String    @unique
+  sponsorId         String?
+  sponsor           Sponsor?  @relation(fields: [sponsorId], references: [id])
+  ownerId           String
+  owner             User      @relation("AccountOwner", fields: [ownerId], references: [id])
+  segmentKey        String
+  segment           SegmentDef @relation(fields: [segmentKey], references: [key])
+  ttmRevenue        Float      @default(0)
+  searchesCompleted Int        @default(0)
+  lastPlacementDate DateTime?
+  dropped           Boolean    @default(false)
+  notes             String?
+  nextAction        String?
+  nextActionOwnerId String?
+  nextActionOwner   User?      @relation("AccountNextActionOwner", fields: [nextActionOwnerId], references: [id])
+  nextActionDueDate DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  indicatorScores IndicatorScore[]
+  healthSnapshots HealthSnapshot[]
+  tasks           Task[]
+  activityEntries ActivityEntry[]
+
+  @@index([segmentKey])
+  @@index([ownerId])
+  @@index([sponsorId])
+}
+
+model IndicatorScore {
+  id          String     @id @default(cuid())
+  accountId   String
+  account     Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  indicatorId String
+  indicator   IndicatorDef @relation(fields: [indicatorId], references: [id])
+  value       ScoreValue
+  note        String?
+  scoredById  String
+  scoredBy    User       @relation(fields: [scoredById], references: [id])
+  scoredAt    DateTime   @default(now())
+
+  @@index([accountId, indicatorId, scoredAt])
+}
+
+model HealthSnapshot {
+  id             String   @id @default(cuid())
+  accountId      String
+  account        Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  compositeScore Float
+  tierKey        String
+  breakdown      Json // per-indicator value/weight/contribution + missing-indicator list
+  computedAt     DateTime @default(now())
+
+  @@index([accountId, computedAt])
+}
+
+// A Playbook is scoped to a segment (routine touch cadence) and/or a health
+// tier (an intervention playbook, e.g. the "Red Account Playbook" triggered
+// when an account flips to Needs Work / Bad, independent of segment).
+model Playbook {
+  id          String  @id @default(cuid())
+  segmentKey  String?
+  segment     SegmentDef? @relation(fields: [segmentKey], references: [key])
+  tierKey     String?
+  tier        HealthTierDef? @relation(fields: [tierKey], references: [key])
+  title       String
+  description String?
+
+  tasks PlaybookTask[]
+}
+
+model PlaybookTask {
+  id          String   @id @default(cuid())
+  playbookId  String
+  playbook    Playbook @relation(fields: [playbookId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  cadence     String // e.g. "post_placement_90d" | "quarterly" | "annual" | "semiannual"
+  offsetDays  Int? // days after trigger event (e.g. placement date) the task is due
+  sortOrder   Int
+
+  generatedTasks Task[]
+}
+
+model Task {
+  id                 String        @id @default(cuid())
+  accountId          String
+  account            Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title              String
+  description        String?
+  dueDate            DateTime
+  status             TaskStatus    @default(OPEN)
+  ownerId            String
+  owner              User          @relation(fields: [ownerId], references: [id])
+  sourcePlaybookTaskId String?
+  sourcePlaybookTask PlaybookTask? @relation(fields: [sourcePlaybookTaskId], references: [id])
+  completedAt        DateTime?
+  createdAt          DateTime      @default(now())
+
+  @@index([accountId, status, dueDate])
+}
+
+model ActivityEntry {
+  id          String       @id @default(cuid())
+  accountId   String
+  account     Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  type        ActivityType
+  content     String
+  occurredAt  DateTime     @default(now())
+  createdById String
+  createdBy   User         @relation(fields: [createdById], references: [id])
+
+  @@index([accountId, occurredAt])
+}
