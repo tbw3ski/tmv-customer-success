@@ -11,26 +11,48 @@ const WEIGHT_SUM_EPSILON = 0.005;
 export async function updateIndicatorWeightsAction(_prev: SaveState, formData: FormData): Promise<SaveState> {
   await requireAdmin();
 
-  const ids = formData.getAll("indicatorId").map(String);
-  const updates = ids.map((id) => ({
+  const segments = await prisma.segmentDef.findMany({ select: { key: true } });
+  const indicatorIds = formData.getAll("indicatorId").map(String);
+
+  const indicatorUpdates = indicatorIds.map((id) => ({
     id,
     label: String(formData.get(`label_${id}`) ?? ""),
     description: String(formData.get(`description_${id}`) ?? ""),
-    weight: Number(formData.get(`weight_${id}`) ?? 0) / 100,
     active: formData.get(`active_${id}`) === "on",
     redDefinition: String(formData.get(`red_${id}`) ?? ""),
     yellowDefinition: String(formData.get(`yellow_${id}`) ?? ""),
     greenDefinition: String(formData.get(`green_${id}`) ?? ""),
   }));
+  const activeById = new Map(indicatorUpdates.map((u) => [u.id, u.active]));
 
-  const activeWeightSum = updates.filter((u) => u.active).reduce((sum, u) => sum + u.weight, 0);
-  const hasActive = updates.some((u) => u.active);
-
-  if (hasActive && Math.abs(activeWeightSum - 1) > WEIGHT_SUM_EPSILON) {
-    return { error: `Active indicator weights must sum to 100% (currently ${Math.round(activeWeightSum * 100)}%).` };
+  // weightUpdates[segmentKey][indicatorId] = weight (0-1)
+  const weightUpdates: { indicatorId: string; segmentKey: string; weight: number }[] = [];
+  for (const segment of segments) {
+    let segmentActiveSum = 0;
+    for (const id of indicatorIds) {
+      const weight = Number(formData.get(`weight_${id}_${segment.key}`) ?? 0) / 100;
+      weightUpdates.push({ indicatorId: id, segmentKey: segment.key, weight });
+      if (activeById.get(id)) segmentActiveSum += weight;
+    }
+    const hasActive = indicatorUpdates.some((u) => u.active);
+    if (hasActive && Math.abs(segmentActiveSum - 1) > WEIGHT_SUM_EPSILON) {
+      const segmentLabel = (await prisma.segmentDef.findUnique({ where: { key: segment.key } }))?.label ?? segment.key;
+      return {
+        error: `${segmentLabel}: active indicator weights must sum to 100% (currently ${Math.round(segmentActiveSum * 100)}%).`,
+      };
+    }
   }
 
-  await prisma.$transaction(updates.map((u) => prisma.indicatorDef.update({ where: { id: u.id }, data: u })));
+  await prisma.$transaction([
+    ...indicatorUpdates.map((u) => prisma.indicatorDef.update({ where: { id: u.id }, data: u })),
+    ...weightUpdates.map((w) =>
+      prisma.indicatorWeight.upsert({
+        where: { indicatorId_segmentKey: { indicatorId: w.indicatorId, segmentKey: w.segmentKey } },
+        update: { weight: w.weight },
+        create: w,
+      })
+    ),
+  ]);
 
   revalidatePath("/config");
   revalidatePath("/");
@@ -48,17 +70,23 @@ export async function createIndicatorAction(formData: FormData) {
     .replace(/[^A-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
 
-  const maxSort = await prisma.indicatorDef.aggregate({ _max: { sortOrder: true } });
+  const [maxSort, segments] = await Promise.all([
+    prisma.indicatorDef.aggregate({ _max: { sortOrder: true } }),
+    prisma.segmentDef.findMany({ select: { key: true } }),
+  ]);
 
-  await prisma.indicatorDef.create({
+  const indicator = await prisma.indicatorDef.create({
     data: {
       key: `${key}_${Date.now()}`,
       label,
       description: (formData.get("description") as string) || null,
-      weight: 0,
       active: false,
       sortOrder: (maxSort._max.sortOrder ?? 0) + 1,
     },
+  });
+
+  await prisma.indicatorWeight.createMany({
+    data: segments.map((s) => ({ indicatorId: indicator.id, segmentKey: s.key, weight: 0 })),
   });
 
   revalidatePath("/config");
@@ -106,6 +134,7 @@ export async function createPlaybookTaskAction(formData: FormData) {
       description: (formData.get("description") as string) || null,
       cadence: String(formData.get("cadence")),
       offsetDays: formData.get("offsetDays") ? Number(formData.get("offsetDays")) : null,
+      triggerIndicatorKey: (formData.get("triggerIndicatorKey") as string) || null,
       sortOrder: (maxSort._max.sortOrder ?? 0) + 1,
     },
   });

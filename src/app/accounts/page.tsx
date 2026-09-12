@@ -94,7 +94,7 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ account, health }) => {
+            {rows.map(({ account, health, nextAction }) => {
               const tier = options.tiers.find((t) => t.key === health?.displayTierKey);
               const isDropped = health?.displayTierKey === "DROPPED";
               return (
@@ -117,7 +117,13 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
                   <td className="px-4 py-2">{account.owner.name}</td>
                   <td className="px-4 py-2">{account.sponsor?.name ?? "—"}</td>
                   <td className="px-4 py-2">{currency(account.ttmRevenue)}</td>
-                  <td className="px-4 py-2">{account.nextActionDueDate ? new Date(account.nextActionDueDate).toLocaleDateString() : "—"}</td>
+                  <td className="px-4 py-2">
+                    {nextAction ? (
+                      <span title={nextAction.title}>{new Date(nextAction.dueDate).toLocaleDateString()}</span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                 </tr>
               );
             })}

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth-helpers";
 import { recomputeAndSnapshot } from "@/lib/scoring-data";
+import { generatePostPlacementTasks, generateDuePlaybookTasks, fireEventTriggeredTasks } from "@/lib/playbook-automation";
 import type { ScoreValue } from "@prisma/client";
 
 export async function updateIndicatorScoreAction(formData: FormData) {
@@ -14,7 +15,7 @@ export async function updateIndicatorScoreAction(formData: FormData) {
   const note = (formData.get("note") as string) || null;
 
   await prisma.indicatorScore.create({
-    data: { accountId, indicatorId, value, note, scoredById: user.id },
+    data: { accountId, indicatorId, value, note, scoredById: user.id, source: "manual" },
   });
 
   const indicator = await prisma.indicatorDef.findUnique({ where: { id: indicatorId } });
@@ -28,6 +29,7 @@ export async function updateIndicatorScoreAction(formData: FormData) {
   });
 
   await recomputeAndSnapshot(accountId);
+  await fireEventTriggeredTasks(accountId, indicatorId, value);
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/accounts");
   revalidatePath("/");
@@ -39,7 +41,6 @@ export async function updateAccountFieldsAction(formData: FormData) {
   const previous = await prisma.account.findUniqueOrThrow({ where: { id: accountId } });
 
   const lastPlacementDateRaw = formData.get("lastPlacementDate") as string;
-  const nextActionDueDateRaw = formData.get("nextActionDueDate") as string;
 
   const updated = await prisma.account.update({
     where: { id: accountId },
@@ -52,9 +53,6 @@ export async function updateAccountFieldsAction(formData: FormData) {
       lastPlacementDate: lastPlacementDateRaw ? new Date(lastPlacementDateRaw) : null,
       dropped: formData.get("dropped") === "on",
       notes: (formData.get("notes") as string) || null,
-      nextAction: (formData.get("nextAction") as string) || null,
-      nextActionOwnerId: (formData.get("nextActionOwnerId") as string) || null,
-      nextActionDueDate: nextActionDueDateRaw ? new Date(nextActionDueDateRaw) : null,
     },
   });
 
@@ -65,69 +63,20 @@ export async function updateAccountFieldsAction(formData: FormData) {
     await generatePostPlacementTasks(accountId, updated.lastPlacementDate!);
   }
 
+  if (updated.segmentKey !== previous.segmentKey) {
+    // Segment determines which indicator weights apply — rescoring is required, not optional.
+    await recomputeAndSnapshot(accountId);
+  }
+
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/accounts");
   revalidatePath("/");
 }
 
-async function generatePostPlacementTasks(accountId: string, placementDate: Date) {
-  const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId } });
-  const playbookTasks = await prisma.playbookTask.findMany({
-    where: { cadence: "post_placement_90d", playbook: { segmentKey: account.segmentKey } },
-  });
-
-  for (const template of playbookTasks) {
-    const dueDate = new Date(placementDate.getTime() + (template.offsetDays ?? 90) * 24 * 60 * 60 * 1000);
-    const exists = await prisma.task.findFirst({
-      where: { accountId, sourcePlaybookTaskId: template.id, dueDate },
-    });
-    if (!exists) {
-      await prisma.task.create({
-        data: {
-          accountId,
-          title: template.title,
-          description: template.description,
-          dueDate,
-          ownerId: account.ownerId,
-          sourcePlaybookTaskId: template.id,
-        },
-      });
-    }
-  }
-}
-
 export async function generatePlaybookTasksAction(formData: FormData) {
   await requireUser();
   const accountId = String(formData.get("accountId"));
-  const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId } });
-
-  const recurringTasks = await prisma.playbookTask.findMany({
-    where: {
-      cadence: { in: ["quarterly", "semiannual", "annual"] },
-      playbook: { segmentKey: account.segmentKey },
-    },
-  });
-
-  const now = new Date();
-  for (const template of recurringTasks) {
-    const hasOpenTask = await prisma.task.findFirst({
-      where: { accountId, sourcePlaybookTaskId: template.id, status: "OPEN" },
-    });
-    if (hasOpenTask) continue;
-
-    const dueDate = new Date(now.getTime() + (template.offsetDays ?? 90) * 24 * 60 * 60 * 1000);
-    await prisma.task.create({
-      data: {
-        accountId,
-        title: template.title,
-        description: template.description,
-        dueDate,
-        ownerId: account.ownerId,
-        sourcePlaybookTaskId: template.id,
-      },
-    });
-  }
-
+  await generateDuePlaybookTasks(accountId);
   revalidatePath(`/accounts/${accountId}`);
 }
 

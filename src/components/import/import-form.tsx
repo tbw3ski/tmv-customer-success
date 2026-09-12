@@ -15,7 +15,7 @@ export function ImportForm() {
   return (
     <div className="space-y-4">
       <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        Expected columns: {IMPORT_COLUMNS.join(", ")}. Segment must match an existing segment key (e.g. HIGH/MEDIUM/LOW) and Owner Email must match an existing user.
+        Expected columns: {IMPORT_COLUMNS.join(", ")}. Segment must match an existing segment key (e.g. STRATEGIC/HIGH_POTENTIAL/RUN_RATE) and Owner Email must match an existing user.
       </div>
 
       <form action={previewFormAction} className="space-y-2">

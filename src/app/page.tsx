@@ -47,7 +47,7 @@ export default async function DashboardPage() {
         <Card>
           <CardHeader>
             <h2 className="text-sm font-semibold">High-value Green — expansion candidates</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">High/Medium segment accounts scoring Excellent or OK</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Strategic/High Potential accounts scoring Excellent or OK</p>
           </CardHeader>
           <CardBody className="space-y-2">
             {overview.highValueGreen.length === 0 && <p className="text-sm text-slate-500">None right now.</p>}
@@ -63,7 +63,7 @@ export default async function DashboardPage() {
         <Card>
           <CardHeader>
             <h2 className="text-sm font-semibold">Important Yellow/Red — needs intervention</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">High/Medium segment accounts at risk or dropped</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Strategic/High Potential accounts at risk or dropped</p>
           </CardHeader>
           <CardBody className="space-y-2">
             {overview.importantAtRisk.length === 0 && <p className="text-sm text-slate-500">None right now.</p>}

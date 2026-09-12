@@ -38,6 +38,13 @@ enum ActivityType {
   TASK_COMPLETED
 }
 
+enum Outcome {
+  ADOPTED
+  DELIVERED
+  POSITIONED_TO_RENEW
+  REFERENCEABLE
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
@@ -47,7 +54,6 @@ model User {
   createdAt    DateTime @default(now())
 
   ownedAccounts   Account[]        @relation("AccountOwner")
-  nextActionFor   Account[]        @relation("AccountNextActionOwner")
   scoresGiven     IndicatorScore[]
   activityEntries ActivityEntry[]
   tasksOwned      Task[]
@@ -63,14 +69,15 @@ model Sponsor {
 }
 
 model SegmentDef {
-  id           String  @id @default(cuid())
-  key          String  @unique // e.g. "HIGH" | "MEDIUM" | "LOW"
+  id           String @id @default(cuid())
+  key          String @unique // "STRATEGIC" | "HIGH_POTENTIAL" | "RUN_RATE"
   label        String
   sortOrder    Int
   criteriaText String
 
-  accounts  Account[]
-  playbooks Playbook[]
+  accounts         Account[]
+  playbooks        Playbook[]
+  indicatorWeights IndicatorWeight[]
 }
 
 model HealthTierDef {
@@ -85,27 +92,44 @@ model HealthTierDef {
 }
 
 model IndicatorDef {
-  id               String  @id @default(cuid())
-  key              String  @unique
+  id               String   @id @default(cuid())
+  key              String   @unique
   label            String
   description      String?
-  weight           Float // 0-1; active indicators' weights should sum to 1
+  outcome          Outcome?
+  automatable      Boolean  @default(false)
+  refreshCadence   String? // human-readable only, e.g. "every 14 days"; the actual job runs daily regardless
   sortOrder        Int
-  active           Boolean @default(true)
-  redDefinition    String  @default("")
-  yellowDefinition String  @default("")
-  greenDefinition  String  @default("")
+  active           Boolean  @default(true)
+  redDefinition    String   @default("")
+  yellowDefinition String   @default("")
+  greenDefinition  String   @default("")
 
-  scores IndicatorScore[]
+  scores  IndicatorScore[]
+  weights IndicatorWeight[]
+}
+
+// Per-segment weight for a scored indicator. Replaces a single global weight —
+// the same indicator can matter a lot for one segment and barely at all for
+// another (see README/plan notes on Delivery momentum vs. Strategic accounts).
+model IndicatorWeight {
+  id          String       @id @default(cuid())
+  indicatorId String
+  indicator   IndicatorDef @relation(fields: [indicatorId], references: [id], onDelete: Cascade)
+  segmentKey  String
+  segment     SegmentDef   @relation(fields: [segmentKey], references: [key])
+  weight      Float // 0-1; active indicators' weights should sum to 1 within a segment
+
+  @@unique([indicatorId, segmentKey])
 }
 
 model Account {
-  id                String    @id @default(cuid())
-  name              String    @unique
+  id                String     @id @default(cuid())
+  name              String     @unique
   sponsorId         String?
-  sponsor           Sponsor?  @relation(fields: [sponsorId], references: [id])
+  sponsor           Sponsor?   @relation(fields: [sponsorId], references: [id])
   ownerId           String
-  owner             User      @relation("AccountOwner", fields: [ownerId], references: [id])
+  owner             User       @relation("AccountOwner", fields: [ownerId], references: [id])
   segmentKey        String
   segment           SegmentDef @relation(fields: [segmentKey], references: [key])
   ttmRevenue        Float      @default(0)
@@ -113,10 +137,6 @@ model Account {
   lastPlacementDate DateTime?
   dropped           Boolean    @default(false)
   notes             String?
-  nextAction        String?
-  nextActionOwnerId String?
-  nextActionOwner   User?      @relation("AccountNextActionOwner", fields: [nextActionOwnerId], references: [id])
-  nextActionDueDate DateTime?
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
 
@@ -131,16 +151,17 @@ model Account {
 }
 
 model IndicatorScore {
-  id          String     @id @default(cuid())
+  id          String       @id @default(cuid())
   accountId   String
-  account     Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account     Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
   indicatorId String
   indicator   IndicatorDef @relation(fields: [indicatorId], references: [id])
   value       ScoreValue
+  source      String       @default("manual") // "manual" | "crm" | "email_calendar" | "survey" | "directory" | ...
   note        String?
   scoredById  String
-  scoredBy    User       @relation(fields: [scoredById], references: [id])
-  scoredAt    DateTime   @default(now())
+  scoredBy    User         @relation(fields: [scoredById], references: [id])
+  scoredAt    DateTime     @default(now())
 
   @@index([accountId, indicatorId, scoredAt])
 }
@@ -161,9 +182,9 @@ model HealthSnapshot {
 // tier (an intervention playbook, e.g. the "Red Account Playbook" triggered
 // when an account flips to Needs Work / Bad, independent of segment).
 model Playbook {
-  id          String  @id @default(cuid())
+  id          String         @id @default(cuid())
   segmentKey  String?
-  segment     SegmentDef? @relation(fields: [segmentKey], references: [key])
+  segment     SegmentDef?    @relation(fields: [segmentKey], references: [key])
   tierKey     String?
   tier        HealthTierDef? @relation(fields: [tierKey], references: [key])
   title       String
@@ -173,32 +194,34 @@ model Playbook {
 }
 
 model PlaybookTask {
-  id          String   @id @default(cuid())
-  playbookId  String
-  playbook    Playbook @relation(fields: [playbookId], references: [id], onDelete: Cascade)
-  title       String
-  description String?
-  cadence     String // e.g. "post_placement_90d" | "quarterly" | "annual" | "semiannual"
-  offsetDays  Int? // days after trigger event (e.g. placement date) the task is due
-  sortOrder   Int
+  id                  String   @id @default(cuid())
+  playbookId          String
+  playbook            Playbook @relation(fields: [playbookId], references: [id], onDelete: Cascade)
+  title               String
+  description         String?
+  cadence             String // e.g. "post_placement_90d" | "quarterly" | "annual" | "semiannual" | "on_trigger"
+  offsetDays          Int? // days after trigger event (e.g. placement date) the task is due
+  triggerIndicatorKey String? // IndicatorDef.key — when set, this task is generated the moment
+  // that indicator's current grade is recorded as RED, independent of the daily cadence check
+  sortOrder           Int
 
   generatedTasks Task[]
 }
 
 model Task {
-  id                 String        @id @default(cuid())
-  accountId          String
-  account            Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  title              String
-  description        String?
-  dueDate            DateTime
-  status             TaskStatus    @default(OPEN)
-  ownerId            String
-  owner              User          @relation(fields: [ownerId], references: [id])
+  id                   String        @id @default(cuid())
+  accountId            String
+  account              Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title                String
+  description          String?
+  dueDate              DateTime
+  status               TaskStatus    @default(OPEN)
+  ownerId              String
+  owner                User          @relation(fields: [ownerId], references: [id])
   sourcePlaybookTaskId String?
-  sourcePlaybookTask PlaybookTask? @relation(fields: [sourcePlaybookTaskId], references: [id])
-  completedAt        DateTime?
-  createdAt          DateTime      @default(now())
+  sourcePlaybookTask   PlaybookTask? @relation(fields: [sourcePlaybookTaskId], references: [id])
+  completedAt          DateTime?
+  createdAt            DateTime      @default(now())
 
   @@index([accountId, status, dueDate])
 }

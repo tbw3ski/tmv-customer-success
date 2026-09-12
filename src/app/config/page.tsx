@@ -7,11 +7,12 @@ import { updateTierAction, updateSegmentAction, createPlaybookTaskAction, delete
 export default async function ConfigPage() {
   await requireAdmin();
 
-  const [indicators, tiers, segments, playbooks] = await Promise.all([
+  const [indicators, tiers, segments, playbooks, weights] = await Promise.all([
     prisma.indicatorDef.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.healthTierDef.findMany({ orderBy: { minScore: "desc" } }),
     prisma.segmentDef.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.playbook.findMany({ include: { tasks: { orderBy: { sortOrder: "asc" } }, segment: true, tier: true } }),
+    prisma.indicatorWeight.findMany(),
   ]);
 
   return (
@@ -23,7 +24,7 @@ export default async function ConfigPage() {
           <h2 className="text-sm font-semibold">Health indicators & weights</h2>
         </CardHeader>
         <CardBody>
-          <IndicatorsEditor indicators={indicators} />
+          <IndicatorsEditor indicators={indicators} segments={segments} weights={weights} />
         </CardBody>
       </Card>
 
@@ -90,7 +91,12 @@ export default async function ConfigPage() {
                 {playbook.tasks.map((task) => (
                   <li key={task.id} className="flex items-center justify-between gap-2">
                     <span>
-                      {task.title} <span className="text-xs text-slate-400">({task.cadence.replace(/_/g, " ")}{task.offsetDays ? `, +${task.offsetDays}d` : ""})</span>
+                      {task.title}{" "}
+                      <span className="text-xs text-slate-400">
+                        ({task.cadence.replace(/_/g, " ")}
+                        {task.offsetDays ? `, +${task.offsetDays}d` : ""}
+                        {task.triggerIndicatorKey ? `, fires on ${task.triggerIndicatorKey} = Red` : ""})
+                      </span>
                     </span>
                     <form action={deletePlaybookTaskAction}>
                       <input type="hidden" name="id" value={task.id} />
@@ -109,8 +115,17 @@ export default async function ConfigPage() {
                   <option value="quarterly">Quarterly</option>
                   <option value="semiannual">Semiannual</option>
                   <option value="annual">Annual</option>
+                  <option value="on_trigger">Event-triggered only</option>
                 </select>
                 <input type="number" name="offsetDays" placeholder="Offset days" className="w-28 rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
+                <select name="triggerIndicatorKey" defaultValue="" className="rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" title="Optional: fire this task immediately when the chosen indicator grades Red">
+                  <option value="">No trigger (scheduled only)</option>
+                  {indicators.map((indicator) => (
+                    <option key={indicator.key} value={indicator.key}>
+                      Trigger on {indicator.label} = Red
+                    </option>
+                  ))}
+                </select>
                 <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
                   Add task
                 </button>

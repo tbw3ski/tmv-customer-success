@@ -1,10 +1,11 @@
 import type { IndicatorDef, HealthTierDef, ScoreValue } from "@prisma/client";
 
-// Matches the point convention already in use in TMV's scoring spreadsheet:
-// each indicator's R/Y/G value maps to a point out of 3, not 0/0.5/1.
+// R=0, Y=0.5, G=1 — floors the scale at 0 (an account failing every indicator
+// scores 0, not 33%) and puts an all-Yellow account at exactly 50 regardless
+// of weights. Replaces the earlier 1/3-2/3-1 convention, which floored at 33%.
 const SCORE_POINTS: Record<Exclude<ScoreValue, "MISSING">, number> = {
-  RED: 1 / 3,
-  YELLOW: 2 / 3,
+  RED: 0,
+  YELLOW: 0.5,
   GREEN: 1,
 };
 
@@ -30,24 +31,32 @@ export type HealthResult = {
 };
 
 /**
- * Pure scoring function: given an account's current per-indicator values and
- * the active configuration, compute a composite score, the resulting tier,
- * and a breakdown explaining why. Indicators with no score or a MISSING
- * value are excluded, and the remaining active indicators' weights are
- * renormalized to sum to 1 (this is what "mark as missing/uncertain" means
- * in practice — it doesn't silently count against the account).
+ * Pure scoring function: given an account's current per-indicator values, the
+ * weights that apply to its segment, and the active configuration, compute a
+ * composite score, the resulting tier, and a breakdown explaining why.
+ * Indicators with no score or a MISSING value are excluded, and the
+ * remaining active indicators' weights are renormalized to sum to 1 (this is
+ * what "mark as missing/uncertain" means in practice — it doesn't silently
+ * count against the account).
+ *
+ * Weights are passed in already resolved for the account's segment (see
+ * scoring-data.ts) rather than read directly off IndicatorDef, since the same
+ * indicator can carry a different weight per segment.
  */
 export function computeHealth(
-  activeIndicators: Pick<IndicatorDef, "id" | "key" | "label" | "weight">[],
+  activeIndicators: Pick<IndicatorDef, "id" | "key" | "label">[],
+  weightByIndicatorId: Map<string, number>,
   currentValueByIndicatorId: Map<string, ScoreValue>,
   tiers: Pick<HealthTierDef, "key" | "minScore">[]
 ): HealthResult {
+  const weightOf = (indicatorId: string) => weightByIndicatorId.get(indicatorId) ?? 0;
+
   const present = activeIndicators.filter((indicator) => {
     const value = currentValueByIndicatorId.get(indicator.id);
     return value !== undefined && value !== "MISSING";
   });
 
-  const presentWeightSum = present.reduce((sum, i) => sum + i.weight, 0);
+  const presentWeightSum = present.reduce((sum, i) => sum + weightOf(i.id), 0);
 
   const missingIndicatorLabels = activeIndicators
     .filter((i) => !present.includes(i))
@@ -56,7 +65,8 @@ export function computeHealth(
   const indicatorEntries: IndicatorBreakdownEntry[] = activeIndicators.map((indicator) => {
     const value = currentValueByIndicatorId.get(indicator.id) ?? "MISSING";
     const isPresent = value !== "MISSING";
-    const renormalizedWeight = isPresent && presentWeightSum > 0 ? indicator.weight / presentWeightSum : null;
+    const originalWeight = weightOf(indicator.id);
+    const renormalizedWeight = isPresent && presentWeightSum > 0 ? originalWeight / presentWeightSum : null;
     const contribution =
       isPresent && renormalizedWeight !== null ? renormalizedWeight * SCORE_POINTS[value as "RED" | "YELLOW" | "GREEN"] : null;
 
@@ -65,7 +75,7 @@ export function computeHealth(
       indicatorKey: indicator.key,
       indicatorLabel: indicator.label,
       value,
-      originalWeight: indicator.weight,
+      originalWeight,
       renormalizedWeight,
       contribution,
     };

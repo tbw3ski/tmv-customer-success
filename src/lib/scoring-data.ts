@@ -14,6 +14,12 @@ export async function getTiers() {
   return prisma.healthTierDef.findMany({ orderBy: { minScore: "desc" } });
 }
 
+/** Weight lookup for a single segment: indicatorId -> weight. */
+export async function getWeightsForSegment(segmentKey: string): Promise<Map<string, number>> {
+  const rows = await prisma.indicatorWeight.findMany({ where: { segmentKey } });
+  return new Map(rows.map((r) => [r.indicatorId, r.weight]));
+}
+
 /** Latest score per (account, indicator), using Postgres DISTINCT ON via Prisma's `distinct`. */
 export async function getLatestScoresForAccounts(accountIds: string[]) {
   const rows = await prisma.indicatorScore.findMany({
@@ -33,22 +39,31 @@ export async function getLatestScoresForAccounts(accountIds: string[]) {
 export type AccountHealth = HealthResult & { displayTierKey: string | null };
 
 export async function computeHealthForAccounts(accountIds: string[]): Promise<Map<string, AccountHealth>> {
-  const [indicators, tiers, scoresByAccount, accounts] = await Promise.all([
+  const [indicators, tiers, scoresByAccount, accounts, allWeights] = await Promise.all([
     getActiveIndicators(),
     getTiers(),
     getLatestScoresForAccounts(accountIds),
-    prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, dropped: true } }),
+    prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, dropped: true, segmentKey: true } }),
+    prisma.indicatorWeight.findMany(),
   ]);
 
-  const droppedById = new Map(accounts.map((a) => [a.id, a.dropped]));
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const weightsBySegment = new Map<string, Map<string, number>>();
+  for (const w of allWeights) {
+    if (!weightsBySegment.has(w.segmentKey)) weightsBySegment.set(w.segmentKey, new Map());
+    weightsBySegment.get(w.segmentKey)!.set(w.indicatorId, w.weight);
+  }
+
   const result = new Map<string, AccountHealth>();
 
   for (const accountId of accountIds) {
+    const account = accountById.get(accountId);
     const scores = scoresByAccount.get(accountId) ?? new Map();
-    const health = computeHealth(indicators, scores, tiers);
+    const weights = (account && weightsBySegment.get(account.segmentKey)) ?? new Map();
+    const health = computeHealth(indicators, weights, scores, tiers);
     result.set(accountId, {
       ...health,
-      displayTierKey: getDisplayTierKey(droppedById.get(accountId) ?? false, health.tierKey),
+      displayTierKey: getDisplayTierKey(account?.dropped ?? false, health.tierKey),
     });
   }
 
@@ -56,14 +71,17 @@ export async function computeHealthForAccounts(accountIds: string[]): Promise<Ma
 }
 
 export async function recomputeAndSnapshot(accountId: string) {
-  const [indicators, tiers, scoresByAccount] = await Promise.all([
+  const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId }, select: { segmentKey: true } });
+
+  const [indicators, tiers, scoresByAccount, weights] = await Promise.all([
     getActiveIndicators(),
     getTiers(),
     getLatestScoresForAccounts([accountId]),
+    getWeightsForSegment(account.segmentKey),
   ]);
 
   const scores = scoresByAccount.get(accountId) ?? new Map();
-  const health = computeHealth(indicators, scores, tiers);
+  const health = computeHealth(indicators, weights, scores, tiers);
 
   if (health.compositeScore !== null && health.tierKey !== null) {
     await prisma.healthSnapshot.create({

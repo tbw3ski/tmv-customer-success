@@ -20,6 +20,17 @@ export async function getFilterOptions() {
   return { segments, owners, sponsors, tiers };
 }
 
+/** The account's "next action" isn't a stored field — it's whatever open Task is due soonest. */
+export async function getEarliestOpenTaskByAccount(accountIds: string[]) {
+  const tasks = await prisma.task.findMany({
+    where: { accountId: { in: accountIds }, status: "OPEN" },
+    include: { owner: true },
+    orderBy: { dueDate: "asc" },
+    distinct: ["accountId"],
+  });
+  return new Map(tasks.map((t) => [t.accountId, t]));
+}
+
 export async function getFilteredAccounts(filters: AccountFilters) {
   const accounts = await prisma.account.findMany({
     where: {
@@ -32,9 +43,16 @@ export async function getFilteredAccounts(filters: AccountFilters) {
     orderBy: { name: "asc" },
   });
 
-  const healthByAccount = await computeHealthForAccounts(accounts.map((a) => a.id));
+  const [healthByAccount, nextActionByAccount] = await Promise.all([
+    computeHealthForAccounts(accounts.map((a) => a.id)),
+    getEarliestOpenTaskByAccount(accounts.map((a) => a.id)),
+  ]);
 
-  const withHealth = accounts.map((account) => ({ account, health: healthByAccount.get(account.id) }));
+  const withHealth = accounts.map((account) => ({
+    account,
+    health: healthByAccount.get(account.id),
+    nextAction: nextActionByAccount.get(account.id) ?? null,
+  }));
 
   if (!filters.tierKey) return withHealth;
   return withHealth.filter((row) => row.health?.displayTierKey === filters.tierKey);

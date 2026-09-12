@@ -34,6 +34,9 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
   const isDropped = health?.displayTierKey === "DROPPED";
   const openTasks = tasks.filter((t) => t.status === "OPEN");
   const doneTasks = tasks.filter((t) => t.status === "DONE");
+  // "Next action" isn't a stored field — it's whichever open task is due soonest (openTasks is
+  // already ordered by dueDate asc via the query in getAccountDetail).
+  const nextAction = openTasks[0] ?? null;
 
   const segmentPlaybooks = playbooks.filter((p) => p.segmentKey === account.segmentKey);
   const interventionPlaybooks = playbooks.filter((p) => p.tierKey && p.tierKey === health?.tierKey);
@@ -46,6 +49,16 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
           <p className="text-sm text-slate-500 dark:text-slate-400">
             {account.segment.label} · Owner {account.owner.name} · {currency(account.ttmRevenue)} TTM
             {account.sponsor && <> · Sponsor {account.sponsor.name}</>}
+          </p>
+          <p className="mt-1 text-sm">
+            <span className="font-medium text-slate-600 dark:text-slate-300">Next action: </span>
+            {nextAction ? (
+              <span className="text-slate-500 dark:text-slate-400">
+                {nextAction.title} — due {new Date(nextAction.dueDate).toLocaleDateString()} ({nextAction.owner.name})
+              </span>
+            ) : (
+              <span className="text-slate-400">None open</span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -240,22 +253,6 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                 </Field>
                 <Field label="Notes">
                   <textarea name="notes" defaultValue={account.notes ?? ""} rows={3} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800" />
-                </Field>
-                <Field label="Next action">
-                  <input name="nextAction" defaultValue={account.nextAction ?? ""} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800" />
-                </Field>
-                <Field label="Next action owner">
-                  <select name="nextActionOwnerId" defaultValue={account.nextActionOwnerId ?? ""} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
-                    <option value="">Unassigned</option>
-                    {owners.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Next action due">
-                  <input type="date" name="nextActionDueDate" defaultValue={dateInputValue(account.nextActionDueDate)} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800" />
                 </Field>
                 <label className="flex items-center gap-2">
                   <input type="checkbox" name="dropped" defaultChecked={account.dropped} />
