@@ -13,28 +13,26 @@ const NAV_LINKS = [
 export function NavBar({ user }: { user: { name?: string | null; role: Role } }) {
   return (
     <header className="border-b border-brand-gold/30 bg-brand-navy">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2">
-            <Image src="/brand/themilvet-logo.png" alt="The Mil Vet" width={28} height={28} className="h-7 w-7" />
-            <span className="font-display text-base tracking-tight text-white">
-              TMV <span className="text-brand-gold">Customer Success</span>
-            </span>
-          </Link>
-          <nav className="flex items-center gap-4 text-sm">
-            {NAV_LINKS.filter((link) => !link.adminOnly || user.role === "ADMIN").map((link) => (
-              <Link key={link.href} href={link.href} className="text-slate-300 transition-colors hover:text-brand-gold">
-                {link.label}
-              </Link>
-            ))}
-          </nav>
-        </div>
-        <div className="flex items-center gap-3 text-sm text-slate-300">
-          <span>
-            {user.name} <span className="text-slate-400">· {user.role === "ADMIN" ? "Admin" : "Account Owner"}</span>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
+        <Link href="/" className="flex shrink-0 items-center gap-2">
+          <Image src="/brand/themilvet-logo.png" alt="The Mil Vet" width={28} height={28} className="h-7 w-7 shrink-0" />
+          <span className="font-display text-base tracking-tight whitespace-nowrap text-white">
+            TMV <span className="hidden text-brand-gold sm:inline">Customer Success</span>
+          </span>
+        </Link>
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          {NAV_LINKS.filter((link) => !link.adminOnly || user.role === "ADMIN").map((link) => (
+            <Link key={link.href} href={link.href} className="whitespace-nowrap text-slate-300 transition-colors hover:text-brand-gold">
+              {link.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-300">
+          <span className="whitespace-nowrap">
+            {user.name} <span className="hidden text-slate-400 sm:inline">· {user.role === "ADMIN" ? "Admin" : "Account Owner"}</span>
           </span>
           <form action={signOutAction}>
-            <button type="submit" className="text-slate-400 transition-colors hover:text-brand-gold">
+            <button type="submit" className="whitespace-nowrap text-slate-400 transition-colors hover:text-brand-gold">
               Sign out
             </button>
           </form>
