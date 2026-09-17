@@ -140,10 +140,9 @@ async function main() {
   // (Adopted / Delivered / Positioned to renew or expand / Referenceable),
   // per Matt's "TheMilVet Client Health Console" — all 5 original workshop
   // indicators carry over (renamed/reframed) plus one new addition
-  // (Multi-threaded engagement). Champion departure trigger is intentionally
-  // NOT weighted into the composite (weight 0 in every segment below) — it's
-  // an event-trigger flag that fires an immediate escalation task the moment
-  // it grades RED, independent of the score.
+  // (Multi-threaded engagement). Champion departure is no longer modeled as a
+  // scored indicator — it's a real Contact record (see CONTACT_NAMES below)
+  // whose departure fires the CHAMPION_DEPARTED event trigger directly.
   const indicatorDefs = [
     {
       key: "DELIVERY_MOMENTUM",
@@ -202,15 +201,6 @@ async function main() {
       refreshCadence: "every 14 days",
       sortOrder: 5,
     },
-    {
-      key: "CHAMPION_DEPARTURE_TRIGGER",
-      label: "Champion departure trigger",
-      description: "Has our named champion/contact left their role or the company? Not scored into the composite — an event trigger only.",
-      outcome: "ADOPTED" as const,
-      automatable: true,
-      refreshCadence: "on signal",
-      sortOrder: 6,
-    },
   ];
   const indicators = [];
   for (const i of indicatorDefs) {
@@ -231,7 +221,6 @@ async function main() {
     CLIENT_ADVOCACY: { STRATEGIC: 0.15, HIGH_POTENTIAL: 0.15, RUN_RATE: 0.15 },
     BUSINESS_TRAJECTORY: { STRATEGIC: 0.1, HIGH_POTENTIAL: 0.1, RUN_RATE: 0.1 },
     MULTI_THREADED_ENGAGEMENT: { STRATEGIC: 0.1, HIGH_POTENTIAL: 0.05, RUN_RATE: 0.05 },
-    CHAMPION_DEPARTURE_TRIGGER: { STRATEGIC: 0, HIGH_POTENTIAL: 0, RUN_RATE: 0 },
   };
   for (const [indicatorKey, bySegment] of Object.entries(weightMatrix)) {
     const indicator = indicatorByKey.get(indicatorKey)!;
@@ -244,8 +233,7 @@ async function main() {
     }
   }
 
-  const scoredIndicators = indicators.filter((i) => i.key !== "CHAMPION_DEPARTURE_TRIGGER");
-  const championIndicator = indicatorByKey.get("CHAMPION_DEPARTURE_TRIGGER")!;
+  const scoredIndicators = indicators;
 
   const sponsorNames = [...new Set(ACCOUNTS.map((a) => a.sponsor).filter((s): s is string => !!s))];
   const sponsorsByName = new Map<string, { id: string }>();
@@ -258,11 +246,28 @@ async function main() {
   // A few accounts are left completely unscored to demo the "Unscored" state.
   const unscoredNames = new Set(["AID", "Wall Works", "Ameri-Cans"]);
   // Demonstrates the event-trigger playbook layer: this account's champion
-  // departure trigger grades RED, which should fire an escalation task.
+  // Contact is seeded already departed, which should fire the
+  // CHAMPION_DEPARTED escalation task (see the demo block after playbooks).
   const championDepartureName = "Any Hour Group";
+
+  // Fabricated stakeholder names (TMV's source spreadsheet had no contact-level
+  // data) — cycled to give every account a named champion, and roughly a third
+  // a second contact, so drafted outreach and lifecycle indicators have a real
+  // person to reference instead of an abstract flag.
+  const FIRST_NAMES = ["Alex", "Jordan", "Taylor", "Morgan", "Casey", "Riley", "Jamie", "Drew", "Cameron", "Sydney", "Reese", "Skyler", "Peyton", "Dakota", "Rowan", "Emerson", "Finley", "Hayden", "Kendall", "Parker"];
+  const LAST_NAMES = ["Bennett", "Foster", "Hayes", "Coleman", "Reyes", "Bishop", "Sawyer", "Nash", "Whitfield", "Doyle", "Marsh", "Pruitt", "Quinn", "Vance", "Weller", "Holt", "Byrne", "Cross", "Dunn", "Ellis"];
+  const CHAMPION_TITLES = ["VP of Operations", "COO", "General Manager", "Director of People", "Head of Talent"];
+  const SECOND_CONTACT_ROLES = ["ECONOMIC_BUYER", "HIRING_MANAGER"] as const;
+  const SECOND_CONTACT_TITLES: Record<(typeof SECOND_CONTACT_ROLES)[number], string> = {
+    ECONOMIC_BUYER: "CFO",
+    HIRING_MANAGER: "Hiring Manager",
+  };
+
+  const accountByName = new Map<string, { id: string; ownerId: string }>();
 
   const revenueRangeBySegment = { STRATEGIC: [180_000, 480_000], HIGH_POTENTIAL: [60_000, 190_000], RUN_RATE: [15_000, 55_000] } as const;
   const searchesRangeBySegment = { STRATEGIC: [3, 9], HIGH_POTENTIAL: [1, 5], RUN_RATE: [1, 3] } as const;
+  const activeSearchesBySegment = { STRATEGIC: [0, 3], HIGH_POTENTIAL: [0, 2], RUN_RATE: [0, 1] } as const;
 
   for (let index = 0; index < ACCOUNTS.length; index++) {
     const { name, segment, sponsor } = ACCOUNTS[index];
@@ -271,6 +276,8 @@ async function main() {
     const [searchMin, searchMax] = searchesRangeBySegment[segment];
     const ttmRevenue = Math.round((revMin + ((revMax - revMin) * ((index * 37) % 100)) / 100) / 1000) * 1000;
     const searchesCompleted = searchMin + (index % (searchMax - searchMin + 1));
+    const [activeMin, activeMax] = activeSearchesBySegment[segment];
+    const activeSearches = activeMin + (index % (activeMax - activeMin + 1));
     const isDropped = droppedNames.has(name);
     const isUnscored = unscoredNames.has(name);
     // Roughly half the accounts had a placement recently enough to score green on indicator 1.
@@ -286,11 +293,39 @@ async function main() {
         sponsorId: sponsor ? sponsorsByName.get(sponsor)!.id : null,
         ttmRevenue,
         searchesCompleted,
+        activeSearches,
         lastPlacementDate,
         dropped: isDropped,
         notes: null,
       },
     });
+    accountByName.set(name, { id: account.id, ownerId: owner.id });
+
+    const isChampionDepartureDemo = name === championDepartureName;
+    const championName = `${FIRST_NAMES[index % FIRST_NAMES.length]} ${LAST_NAMES[(index * 3) % LAST_NAMES.length]}`;
+    await prisma.contact.create({
+      data: {
+        accountId: account.id,
+        name: championName,
+        title: CHAMPION_TITLES[index % CHAMPION_TITLES.length],
+        roleType: "CHAMPION",
+        email: `${championName.toLowerCase().replace(" ", ".")}@${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}.example.com`,
+        departed: isChampionDepartureDemo,
+        departedAt: isChampionDepartureDemo ? daysAgo(10) : null,
+      },
+    });
+    if (index % 3 === 0) {
+      const secondRole = SECOND_CONTACT_ROLES[index % SECOND_CONTACT_ROLES.length];
+      const secondName = `${FIRST_NAMES[(index + 7) % FIRST_NAMES.length]} ${LAST_NAMES[(index + 11) % LAST_NAMES.length]}`;
+      await prisma.contact.create({
+        data: {
+          accountId: account.id,
+          name: secondName,
+          title: SECOND_CONTACT_TITLES[secondRole],
+          roleType: secondRole,
+        },
+      });
+    }
 
     if (isUnscored) continue;
 
@@ -305,11 +340,6 @@ async function main() {
         data: { accountId: account.id, indicatorId: scoredIndicators[i].id, value, source: "manual", scoredById: owner.id, scoredAt: daysAgo(3) },
       });
     }
-
-    const championValue: ScoreValue = name === championDepartureName ? "RED" : "GREEN";
-    await prisma.indicatorScore.create({
-      data: { accountId: account.id, indicatorId: championIndicator.id, value: championValue, source: "manual", scoredById: owner.id, scoredAt: daysAgo(3) },
-    });
 
     const health = computeHealth(scoredIndicators, weightByIndicatorId, valueByIndicatorId, tierDefs);
     if (health.compositeScore !== null && health.tierKey !== null) {
@@ -372,44 +402,168 @@ async function main() {
     },
   });
 
-  await prisma.playbook.upsert({
-    where: { id: "seed-playbook-intervention-needs-work" },
-    update: {},
-    create: {
-      id: "seed-playbook-intervention-needs-work",
-      tierKey: "NEEDS_WORK",
-      title: "Red Account Playbook — Needs Work",
-      description: "Triggered when an account flips to Needs Work, regardless of segment.",
-      tasks: {
-        create: [
-          { title: "Owner outreach call within 5 business days", cadence: "on_trigger", offsetDays: 5, sortOrder: 0 },
-          { title: "Escalate to executive sponsor", cadence: "on_trigger", offsetDays: 7, sortOrder: 1 },
-          { title: "Document root cause and recovery plan", cadence: "on_trigger", offsetDays: 7, sortOrder: 2 },
-        ],
-      },
-    },
+  // Superseded by the segment × tier matrix below — delete so an account doesn't match
+  // both the old one-size-fits-all intervention and its new segment-specific replacement.
+  await prisma.playbook.deleteMany({
+    where: { id: { in: ["seed-playbook-intervention-needs-work", "seed-playbook-intervention-bad"] } },
   });
 
-  await prisma.playbook.upsert({
-    where: { id: "seed-playbook-intervention-bad" },
-    update: {},
-    create: {
-      id: "seed-playbook-intervention-bad",
-      tierKey: "BAD",
-      title: "Red Account Playbook — Bad",
-      description: "Triggered when an account flips to Bad. Escalate immediately.",
-      tasks: {
-        create: [
-          { title: "Owner + executive sponsor joint call within 2 business days", cadence: "on_trigger", offsetDays: 2, sortOrder: 0 },
-          { title: "Recovery plan reviewed with leadership", cadence: "on_trigger", offsetDays: 5, sortOrder: 1 },
-          { title: "Weekly check-in until tier improves", cadence: "on_trigger", offsetDays: 7, sortOrder: 2 },
-        ],
-      },
+  // Segment × tier intervention matrix (per Matt's "TheMilVet Client Health Console"
+  // prototype) — a distinct play per segment per health band, not one-size-fits-all.
+  // "Green" is one story per segment but seeded as two Playbook rows (Excellent + OK)
+  // since our real tier system splits what Matt's 3-band model called "Green" — the
+  // account-matching query in accounts-data.ts treats each row as segment AND tier,
+  // so an account only ever sees the row for its actual current tier.
+  type SegmentTierPlay = {
+    segment: "STRATEGIC" | "HIGH_POTENTIAL" | "RUN_RATE";
+    band: "BAD" | "NEEDS_WORK" | "GREEN";
+    title: string;
+    description: string;
+    tasks: { title: string; description?: string; offsetDays: number }[];
+  };
+
+  const SEGMENT_TIER_PLAYS: SegmentTierPlay[] = [
+    {
+      segment: "STRATEGIC",
+      band: "BAD",
+      title: "Strategic — Executive Recovery",
+      description: "Sponsor-backed platform account in the Bad tier. SLA: owner and executive sponsor engaged within 48 hours.",
+      tasks: [
+        { title: "Stop the clock", description: "Owner calls the economic buyer within 48 hours. No email, no calendar link — the call is to listen, not to present.", offsetDays: 2 },
+        { title: "Write the root cause before the meeting", description: "One page: what we committed, what we delivered, where the gap opened, with delivery data attached. Circulated internally first.", offsetDays: 3 },
+        { title: "Bring a plan, not a discussion", description: "Named actions, named dates, named people. Present it; don't workshop it on the call.", offsetDays: 5 },
+        { title: "Hold the sponsor back", description: "Don't surface the problem to the PE sponsor until the client-side relationship is stable — recovering with the client first protects the ecosystem.", offsetDays: 5 },
+        { title: "Written status every Friday for 6 weeks", description: "Short, factual, sent whether or not there's progress.", offsetDays: 7 },
+        { title: "Commercial gesture only with leadership approval", description: "Fee concessions are a leadership decision, never an owner's.", offsetDays: 7 },
+      ],
     },
-  });
+    {
+      segment: "STRATEGIC",
+      band: "NEEDS_WORK",
+      title: "Strategic — Re-thread and Prove",
+      description: "SLA: first action inside 7 days.",
+      tasks: [
+        { title: "Map the org and find the gap", description: "Who have we never met? Target one named person in a different function.", offsetDays: 3 },
+        { title: "Send something unsolicited and useful", description: "Compensation data for the roles they're hiring, or a market read on their sector — no ask attached.", offsetDays: 5 },
+        { title: "Book a roadmap conversation, not a check-in", description: "The question is what the next 12 months of leadership hiring looks like.", offsetDays: 7 },
+        { title: "Use the sponsor relationship sideways", description: "Ask for one introduction into a sister portfolio company — creates value without pressing the wobbling account.", offsetDays: 7 },
+      ],
+    },
+    {
+      segment: "STRATEGIC",
+      band: "GREEN",
+      title: "Strategic — Ecosystem Expansion",
+      description: "SLA: runs inside the current quarter.",
+      tasks: [
+        { title: "Ask for the portfolio, by name", description: "Arrive with 3 named sister companies and ask for warm introductions to each.", offsetDays: 30 },
+        { title: "Convert the relationship into an asset", description: "Reference call, written case study, or a sponsor-facing result summary.", offsetDays: 45 },
+        { title: "Propose the second function", description: "If we've placed operations, go after finance or commercial — widen before you deepen.", offsetDays: 60 },
+        { title: "Run the sponsor-level review", description: "Platform roadmap, not account review — talk about their next 3 acquisitions.", offsetDays: 75 },
+      ],
+    },
+    {
+      segment: "HIGH_POTENTIAL",
+      band: "BAD",
+      title: "High Potential — Diagnose and Reset",
+      description: "SLA: owner call within 72 hours.",
+      tasks: [
+        { title: "One direct call with one question", description: "What went wrong. Then stop talking.", offsetDays: 3 },
+        { title: "Pull the delivery record first", description: "Time to first slate, submit-to-interview ratio, fallback rate — know the answer before they give it.", offsetDays: 3 },
+        { title: "Send one written reset proposal", description: "A single page with what changes on our side. Not a rebuttal.", offsetDays: 5 },
+        { title: "Go one level up", description: "If the hiring manager has disengaged, request 15 minutes with their leader.", offsetDays: 10 },
+        { title: "Set a stop", description: "No response after 14 days and two attempts: executive sponsor makes one touch, then the account moves to Run Rate nurture. Record a reason code.", offsetDays: 14 },
+      ],
+    },
+    {
+      segment: "HIGH_POTENTIAL",
+      band: "NEEDS_WORK",
+      title: "High Potential — Earn the Next Search",
+      description: "SLA: first action inside 14 days.",
+      tasks: [
+        { title: "Lead with market data", description: "Send what their roles are paying right now — it gets opened; a check-in doesn't.", offsetDays: 5 },
+        { title: "Find the requisition we weren't given", description: "Check their careers page and job boards, then ask about a specific role by title.", offsetDays: 10 },
+        { title: "Ask the roadmap question directly", description: "What's next, and when.", offsetDays: 14 },
+        { title: "Add a second contact", description: "One introduction, in a different function, requested explicitly.", offsetDays: 14 },
+      ],
+    },
+    {
+      segment: "HIGH_POTENTIAL",
+      band: "GREEN",
+      title: "High Potential — Promote or Deepen",
+      description: "SLA: reviewed at the quarterly cycle.",
+      tasks: [
+        { title: "Run the promotion test", description: "Sponsor-backed, multi-site, or acquisitive? If yes, propose reclassification to Strategic and the workload that comes with it.", offsetDays: 30 },
+        { title: "Ask for the reference now, while delivery is fresh", description: "This is the cheapest asset in the book.", offsetDays: 30 },
+        { title: "Propose a second function or a second geography", offsetDays: 60 },
+        { title: "Open the two-search conversation", description: "Commit volume, receive priority.", offsetDays: 75 },
+      ],
+    },
+    {
+      segment: "RUN_RATE",
+      band: "BAD",
+      title: "Run Rate — Close Cleanly or Let Go",
+      description: "SLA: resolved inside 30 days, capped at 30 minutes of owner time per quarter.",
+      tasks: [
+        { title: "One call, not a sequence", description: "Direct dial — email has already failed by this point.", offsetDays: 5 },
+        { title: "Two attempts over 14 days, then stop", description: "Mark the account Dormant, not Dropped — dormant accounts still receive nurture; dropped accounts don't.", offsetDays: 14 },
+        { title: "Record a reason code", description: "Price, delivery, champion left, no further need, or went in-house.", offsetDays: 30 },
+      ],
+    },
+    {
+      segment: "RUN_RATE",
+      band: "NEEDS_WORK",
+      title: "Run Rate — Low-Cost Nurture",
+      description: "SLA: automated, no scheduled owner time — owner acts only on exceptions.",
+      tasks: [
+        { title: "Newsletter and market data only", description: "Mass send, no personalization cost.", offsetDays: 14 },
+        { title: "Twice-yearly reactivation outreach", description: "Templated, sent from the owner's address.", offsetDays: 90 },
+        { title: "Let the triggers do the work", description: "Automated monitoring for funding, acquisition, and executive-departure events.", offsetDays: 30 },
+      ],
+    },
+    {
+      segment: "RUN_RATE",
+      band: "GREEN",
+      title: "Run Rate — Harvest and Screen",
+      description: "SLA: one touch per quarter.",
+      tasks: [
+        { title: "Ask for the review or reference", description: "A satisfied small client is the cheapest source of credibility we have.", offsetDays: 30 },
+        { title: "Run the promotion screen", description: "Has the company been acquired, taken capital, or doubled headcount? If so, it's no longer Run Rate.", offsetDays: 60 },
+        { title: "Reactivate on the trigger, not the calendar", offsetDays: 90 },
+      ],
+    },
+  ];
+
+  const GREEN_TIER_KEYS = ["EXCELLENT", "OK"] as const;
+  for (const play of SEGMENT_TIER_PLAYS) {
+    const tierKeys: readonly string[] = play.band === "GREEN" ? GREEN_TIER_KEYS : [play.band];
+    for (const tierKey of tierKeys) {
+      const id = `seed-playbook-${play.segment.toLowerCase()}-${tierKey.toLowerCase()}`;
+      await prisma.playbook.upsert({
+        where: { id },
+        update: {},
+        create: {
+          id,
+          segmentKey: play.segment,
+          tierKey,
+          title: play.title,
+          description: play.description,
+          tasks: {
+            create: play.tasks.map((t, i) => ({
+              title: t.title,
+              description: t.description ?? null,
+              cadence: "on_trigger",
+              offsetDays: t.offsetDays,
+              sortOrder: i,
+            })),
+          },
+        },
+      });
+    }
+  }
 
   // Event-triggered playbook: not scoped to a segment or tier — fires the
-  // moment Champion departure trigger grades RED on any account.
+  // moment a Contact with roleType CHAMPION is marked departed on any account
+  // (see markContactDepartedAction / fireTasksForTriggerKey).
   await prisma.playbook.upsert({
     where: { id: "seed-playbook-champion-departure" },
     update: {},
@@ -423,13 +577,188 @@ async function main() {
             title: "Identify and reach the new decision-maker",
             cadence: "on_trigger",
             offsetDays: 3,
-            triggerIndicatorKey: "CHAMPION_DEPARTURE_TRIGGER",
+            triggerKey: "CHAMPION_DEPARTED",
+            requiresOutreachDraft: true,
             sortOrder: 0,
           },
         ],
       },
     },
   });
+
+  // Signal-triggered escalations — indicator-level Red grades (finer-grained than a
+  // tier flip: these fire on ONE indicator going Red, independent of the account's
+  // overall tier) plus the SCORE_FALLING named event (see checkFallingScore in
+  // playbook-automation.ts, run daily — fires when the composite drops 15+ points
+  // between two consecutive snapshots, regardless of tier).
+  await prisma.playbook.upsert({
+    where: { id: "seed-playbook-signal-escalations" },
+    update: {},
+    create: {
+      id: "seed-playbook-signal-escalations",
+      title: "Signal-Triggered Escalations",
+      description: "Fires the moment a single indicator grades Red, or the composite falls sharply in one cycle — independent of overall tier or segment.",
+      tasks: {
+        create: [
+          {
+            title: "Ask about the specific role by title",
+            description: "Confirm whether it's a role we should be running, and get briefed on it directly.",
+            cadence: "on_trigger",
+            offsetDays: 7,
+            triggerKey: "LIVE_DEMAND",
+            triggerValue: "RED",
+            sortOrder: 0,
+          },
+          {
+            title: "Send a specific, useful piece of information",
+            description: "Not a check-in — market data, a candidate lead, or a relevant intro for a second contact.",
+            cadence: "on_trigger",
+            offsetDays: 7,
+            triggerKey: "MULTI_THREADED_ENGAGEMENT",
+            triggerValue: "RED",
+            sortOrder: 1,
+          },
+          {
+            title: "Escalate the relationship, not just the score",
+            description: "Low or stale advocacy caps momentum — treat this account like Yellow even if the composite still reads healthy.",
+            cadence: "on_trigger",
+            offsetDays: 2,
+            triggerKey: "CLIENT_ADVOCACY",
+            triggerValue: "RED",
+            sortOrder: 2,
+          },
+          {
+            title: "Document the drop",
+            description: "Composite fell 15+ points in one grading cycle — write a two-line explanation in the account record. A falling account outranks a stable one in the queue regardless of tier.",
+            cadence: "on_trigger",
+            offsetDays: 2,
+            triggerKey: "SCORE_FALLING",
+            sortOrder: 3,
+          },
+        ],
+      },
+    },
+  });
+
+  // Expansion-signal response — the mirror image of an escalation: fires on a
+  // POSITIVE grade (Green), not a Red one, via the same triggerKey/triggerValue mechanism.
+  await prisma.playbook.upsert({
+    where: { id: "seed-playbook-expansion-signal" },
+    update: {},
+    create: {
+      id: "seed-playbook-expansion-signal",
+      title: "Expansion Signal Response",
+      description: "Fires the moment a fundraise, acquisition, or new platform is graded Green — a proactive expansion play, not a fix.",
+      tasks: {
+        create: [
+          {
+            title: "Send a congratulations note",
+            description: "Follow up within a week with a specific question about leadership hiring plans tied to the transaction.",
+            cadence: "on_trigger",
+            offsetDays: 7,
+            triggerKey: "EXPANSION_TRIGGER_EVENT",
+            triggerValue: "GREEN",
+            sortOrder: 0,
+          },
+        ],
+      },
+    },
+  });
+
+  // Lifecycle-scoped playbooks (third OR-matched Playbook dimension alongside
+  // segment/tier) — routine cadences for accounts in a specific lifecycle stage,
+  // independent of segment or health tier. See src/lib/lifecycle.ts.
+  await prisma.playbook.upsert({
+    where: { id: "seed-playbook-new-client-onboarding" },
+    update: {},
+    create: {
+      id: "seed-playbook-new-client-onboarding",
+      lifecycleStage: "NEW",
+      title: "New Client Onboarding",
+      description: "First-90-day cadence for accounts still in their initial onboarding window.",
+      tasks: {
+        create: [
+          { title: "Kickoff call with full delivery team", cadence: "on_trigger", offsetDays: 7, sortOrder: 0 },
+          { title: "Confirm intake process and expectations are documented", cadence: "on_trigger", offsetDays: 14, sortOrder: 1 },
+          { title: "30-day onboarding check-in", cadence: "on_trigger", offsetDays: 30, sortOrder: 2 },
+        ],
+      },
+    },
+  });
+
+  await prisma.playbook.upsert({
+    where: { id: "seed-playbook-reengagement-push" },
+    update: {},
+    create: {
+      id: "seed-playbook-reengagement-push",
+      lifecycleStage: "WARM_QUIET",
+      title: "Re-engagement Push",
+      description: "For accounts with no recent placement or open search — a deliberate nudge back toward active demand.",
+      tasks: {
+        create: [
+          {
+            title: "Re-engagement outreach with a drafted note",
+            cadence: "on_trigger",
+            offsetDays: 5,
+            requiresOutreachDraft: true,
+            sortOrder: 0,
+          },
+          { title: "Share relevant market update or candidate lead", cadence: "on_trigger", offsetDays: 14, sortOrder: 1 },
+        ],
+      },
+    },
+  });
+
+  // Demonstrates the event-trigger playbook layer via the real Contact path:
+  // championDepartureName's champion Contact was seeded already departed
+  // above, so fire the CHAMPION_DEPARTED task template directly here (seed.ts
+  // uses its own PrismaClient rather than importing the "server-only" app
+  // modules, so this mirrors fireTasksForTriggerKey's logic rather than
+  // calling it).
+  const championDepartureAccount = accountByName.get(championDepartureName)!;
+  const championDepartedTemplate = await prisma.playbookTask.findFirst({ where: { triggerKey: "CHAMPION_DEPARTED" } });
+  if (championDepartedTemplate) {
+    await prisma.task.create({
+      data: {
+        accountId: championDepartureAccount.id,
+        title: championDepartedTemplate.title,
+        description: championDepartedTemplate.description,
+        dueDate: daysFromNow(championDepartedTemplate.offsetDays ?? 3),
+        ownerId: championDepartureAccount.ownerId,
+        sourcePlaybookTaskId: championDepartedTemplate.id,
+      },
+    });
+    await prisma.activityEntry.create({
+      data: {
+        accountId: championDepartureAccount.id,
+        type: "NOTE",
+        content: `Champion departure triggered escalation: ${championDepartedTemplate.title}`,
+        createdById: championDepartureAccount.ownerId,
+      },
+    });
+  }
+
+  // A handful of forecasted expansion opportunities so the dashboard's pipeline panel has data.
+  const expansionSeeds: { accountName: string; description: string; expectedRole?: string; expectedTiming?: string; likelihood: "LOW" | "MEDIUM" | "HIGH" }[] = [
+    { accountName: "Apex Service Partners", description: "New platform add-on is hiring a regional GM", expectedRole: "Regional General Manager", expectedTiming: "Q1 2027", likelihood: "HIGH" },
+    { accountName: "Sila Services", description: "Sponsor mentioned a second search once the current one closes", expectedTiming: "Q2 2027", likelihood: "MEDIUM" },
+    { accountName: "Mosaic Service Partners", description: "Add-on acquisition expected to need a controller hire", expectedRole: "Controller", likelihood: "MEDIUM" },
+    { accountName: "HavocAI", description: "Recent raise likely means a VP Sales search in the next two quarters", expectedRole: "VP of Sales", expectedTiming: "Q2 2027", likelihood: "LOW" },
+  ];
+  for (const seed of expansionSeeds) {
+    const account = accountByName.get(seed.accountName);
+    if (!account) continue;
+    await prisma.expansionOpportunity.create({
+      data: {
+        accountId: account.id,
+        description: seed.description,
+        expectedRole: seed.expectedRole ?? null,
+        expectedTiming: seed.expectedTiming ?? null,
+        likelihood: seed.likelihood,
+        createdById: admin.id,
+      },
+    });
+  }
 
   // A handful of manual tasks (some overdue, some upcoming) so the dashboard has something to show.
   const someAccounts = await prisma.account.findMany({ take: 10, orderBy: { name: "asc" } });
@@ -455,7 +784,8 @@ async function main() {
     },
   });
 
-  console.log(`Seeded ${ACCOUNTS.length} accounts, ${owners.length + 1} users, ${indicators.length} indicators, 4 tiers, 6 playbooks.`);
+  const playbookCount = await prisma.playbook.count();
+  console.log(`Seeded ${ACCOUNTS.length} accounts, ${owners.length + 1} users, ${indicators.length} indicators, 4 tiers, ${playbookCount} playbooks, contacts, and expansion opportunities.`);
 }
 
 main()

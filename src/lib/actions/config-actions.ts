@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth-helpers";
+import type { ScoreValue } from "@prisma/client";
 
 export type SaveState = { error?: string; success?: boolean } | undefined;
 
@@ -134,7 +135,8 @@ export async function createPlaybookTaskAction(formData: FormData) {
       description: (formData.get("description") as string) || null,
       cadence: String(formData.get("cadence")),
       offsetDays: formData.get("offsetDays") ? Number(formData.get("offsetDays")) : null,
-      triggerIndicatorKey: (formData.get("triggerIndicatorKey") as string) || null,
+      triggerKey: (formData.get("triggerIndicatorKey") as string) || null,
+      triggerValue: (formData.get("triggerValue") as ScoreValue) || "RED",
       sortOrder: (maxSort._max.sortOrder ?? 0) + 1,
     },
   });

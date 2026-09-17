@@ -1,13 +1,35 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
+  --background: #f5f6f8;
   --foreground: #171717;
   /* The Mil Vet brand tokens, pulled from themilvet.org */
   --brand-navy: #1a2040;
   --brand-navy-light: #2a3266;
   --brand-gold: #c9a96e;
   --brand-gold-light: #ddc496;
+
+  /* Sidebar — a persistent dark brand rail, deliberately constant across light/dark theme */
+  --sidebar-bg: #0f1428;
+  --sidebar-line: #262c4a;
+  --sidebar-active: #1a2140;
+  --sidebar-text: #cdd2e6;
+  --sidebar-text-dim: #7d84a3;
+
+  /* Tier — performance, traffic-light family (mirrors HealthTierDef.color) */
+  --tier-excellent: #12946b;
+  --tier-ok: #3f9b52;
+  --tier-needs: #b8862a;
+  --tier-bad: #b6392f;
+  --tier-dropped: #746a8f;
+  --tier-unscored: #9aa1b0;
+
+  /* Lifecycle — engagement recency, deliberately distinct hue family from tier */
+  --lc-new: #2f8f7a;
+  --lc-active-search: #3d6fa8;
+  --lc-warm-quiet: #8a8f9c;
+  --lc-at-risk: #9c5b45;
+  --lc-dropped: #b7bcc4;
 }
 
 @theme inline {
@@ -17,13 +39,30 @@
   --color-brand-navy-light: var(--brand-navy-light);
   --color-brand-gold: var(--brand-gold);
   --color-brand-gold-light: var(--brand-gold-light);
-  --font-sans: var(--font-poppins);
-  --font-display: var(--font-garamond);
+  --color-sidebar-bg: var(--sidebar-bg);
+  --color-sidebar-line: var(--sidebar-line);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-text: var(--sidebar-text);
+  --color-sidebar-text-dim: var(--sidebar-text-dim);
+  --color-tier-excellent: var(--tier-excellent);
+  --color-tier-ok: var(--tier-ok);
+  --color-tier-needs: var(--tier-needs);
+  --color-tier-bad: var(--tier-bad);
+  --color-tier-dropped: var(--tier-dropped);
+  --color-tier-unscored: var(--tier-unscored);
+  --color-lc-new: var(--lc-new);
+  --color-lc-active-search: var(--lc-active-search);
+  --color-lc-warm-quiet: var(--lc-warm-quiet);
+  --color-lc-at-risk: var(--lc-at-risk);
+  --color-lc-dropped: var(--lc-dropped);
+  --font-sans: var(--font-plex-sans);
+  --font-display: var(--font-fraunces);
+  --font-mono: var(--font-plex-mono);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
+    --background: #0d101c;
     --foreground: #ededed;
   }
 }
@@ -31,5 +70,5 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-poppins), Arial, Helvetica, sans-serif;
+  font-family: var(--font-plex-sans), Arial, Helvetica, sans-serif;
 }

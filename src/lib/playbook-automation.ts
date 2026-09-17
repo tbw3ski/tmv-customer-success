@@ -1,6 +1,11 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { recomputeAndSnapshot } from "@/lib/scoring-data";
+import type { ActivityType, ScoreValue } from "@prisma/client";
+
+// A composite score drop of this size or more between an account's two most recent
+// snapshots (one grading cycle) fires the SCORE_FALLING event trigger.
+const FALLING_SCORE_DROP = 0.15;
 
 const RECURRING_CADENCES = ["quarterly", "semiannual", "annual"];
 
@@ -55,22 +60,23 @@ export async function generateDuePlaybookTasks(accountId: string) {
 }
 
 /**
- * The "event trigger" playbook layer: when an indicator with a matching
- * PlaybookTask.triggerIndicatorKey is graded RED, fire that task immediately
- * rather than waiting for a scheduled cadence check. Called synchronously
- * right after a score is recorded (real-time for the one write path we
- * control today) and re-checked by the daily job as a backstop for any other
- * writer (a future automated source) that might bypass that action.
+ * The general event-trigger playbook layer: fires every PlaybookTask whose
+ * triggerKey (and triggerValue, when given) matches, regardless of what raised
+ * the event — an indicator graded a specific value (see fireEventTriggeredTasks
+ * below) or a named system event like "CHAMPION_DEPARTED" or "SCORE_FALLING"
+ * (triggerValue is meaningless for those — omit it to match on key alone).
+ * Idempotent: skips a template if an open task from it already exists.
  */
-export async function fireEventTriggeredTasks(accountId: string, indicatorId: string, value: string) {
-  if (value !== "RED") return 0;
-
-  const indicator = await prisma.indicatorDef.findUnique({ where: { id: indicatorId } });
-  if (!indicator) return 0;
-
+export async function fireTasksForTriggerKey(
+  accountId: string,
+  triggerKey: string,
+  activityLabel: string,
+  activityType: ActivityType = "NOTE",
+  triggerValue?: ScoreValue
+): Promise<number> {
   const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId } });
   const triggeredTemplates = await prisma.playbookTask.findMany({
-    where: { triggerIndicatorKey: indicator.key },
+    where: { triggerKey, ...(triggerValue ? { triggerValue } : {}) },
   });
 
   let created = 0;
@@ -87,8 +93,8 @@ export async function fireEventTriggeredTasks(accountId: string, indicatorId: st
     await prisma.activityEntry.create({
       data: {
         accountId,
-        type: "SCORE_CHANGE",
-        content: `${indicator.label} triggered escalation: ${template.title}`,
+        type: activityType,
+        content: `${activityLabel} triggered escalation: ${template.title}`,
         createdById: account.ownerId,
       },
     });
@@ -98,8 +104,48 @@ export async function fireEventTriggeredTasks(accountId: string, indicatorId: st
 }
 
 /**
- * Backstop for the event-trigger layer: re-checks every indicator that has
- * at least one PlaybookTask.triggerIndicatorKey pointing at it, against this
+ * Indicator-grade trigger path: when an indicator is graded, fire any
+ * PlaybookTask whose triggerKey matches that indicator's key AND whose
+ * triggerValue matches the grade just recorded — most templates watch for Red
+ * (an escalation), but a template can watch for Green instead (an expansion
+ * signal, e.g. an Expansion Trigger Event grading Green). Called synchronously
+ * right after a score is recorded (real-time for the one write path we control
+ * today) and re-checked by the daily job as a backstop for any other writer (a
+ * future automated source) that might bypass that action.
+ */
+export async function fireEventTriggeredTasks(accountId: string, indicatorId: string, value: ScoreValue) {
+  if (value === "MISSING") return 0;
+
+  const indicator = await prisma.indicatorDef.findUnique({ where: { id: indicatorId } });
+  if (!indicator) return 0;
+
+  return fireTasksForTriggerKey(accountId, indicator.key, indicator.label, "SCORE_CHANGE", value);
+}
+
+/**
+ * "One grading cycle" event trigger: when an account's composite score falls
+ * FALLING_SCORE_DROP or more between its two most recent snapshots, fires the
+ * SCORE_FALLING named event. Only meaningful once at least two snapshots
+ * exist, so it's a no-op on an account's first-ever recompute. Called from
+ * the daily automation job, since "falls in one cycle" means the daily cycle,
+ * not an intra-day manual re-score.
+ */
+export async function checkFallingScore(accountId: string): Promise<number> {
+  const [latest, previous] = await prisma.healthSnapshot.findMany({
+    where: { accountId },
+    orderBy: { computedAt: "desc" },
+    take: 2,
+    select: { compositeScore: true },
+  });
+  if (!latest || !previous) return 0;
+  if (previous.compositeScore - latest.compositeScore < FALLING_SCORE_DROP) return 0;
+
+  return fireTasksForTriggerKey(accountId, "SCORE_FALLING", "Composite score fell 15+ points in one cycle");
+}
+
+/**
+ * Backstop for the indicator-grade trigger path: re-checks every indicator
+ * that has at least one PlaybookTask.triggerKey pointing at it, against this
  * account's current grade. fireEventTriggeredTasks is already idempotent
  * (skips if an open task from that template exists), so this is safe to run
  * on a schedule even though the same check also runs synchronously whenever
@@ -108,15 +154,15 @@ export async function fireEventTriggeredTasks(accountId: string, indicatorId: st
  */
 async function runEventTriggerBackstop(accountId: string): Promise<number> {
   const triggerRows = await prisma.playbookTask.findMany({
-    where: { triggerIndicatorKey: { not: null } },
-    select: { triggerIndicatorKey: true },
-    distinct: ["triggerIndicatorKey"],
+    where: { triggerKey: { not: null } },
+    select: { triggerKey: true },
+    distinct: ["triggerKey"],
   });
 
   let created = 0;
-  for (const { triggerIndicatorKey } of triggerRows) {
-    if (!triggerIndicatorKey) continue;
-    const indicator = await prisma.indicatorDef.findUnique({ where: { key: triggerIndicatorKey } });
+  for (const { triggerKey } of triggerRows) {
+    if (!triggerKey) continue;
+    const indicator = await prisma.indicatorDef.findUnique({ where: { key: triggerKey } });
     if (!indicator) continue;
 
     const latest = await prisma.indicatorScore.findFirst({
@@ -150,6 +196,7 @@ export async function runDailyAutomation(): Promise<DailyAutomationResult> {
     await recomputeAndSnapshot(id);
     tasksGenerated += await generateDuePlaybookTasks(id);
     triggersFired += await runEventTriggerBackstop(id);
+    triggersFired += await checkFallingScore(id);
   }
 
   return { accountsProcessed: accounts.length, tasksGenerated, triggersFired };

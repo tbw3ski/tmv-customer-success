@@ -65,7 +65,7 @@ export async function getAccountDetail(accountId: string) {
   });
   if (!account) return null;
 
-  const [indicators, scoresByAccount, tiers, health, tasks, activity, owners, sponsors, segments] = await Promise.all([
+  const [indicators, scoresByAccount, tiers, health, tasks, activity, owners, sponsors, segments, contacts, expansionOpportunities] = await Promise.all([
     getActiveIndicators(),
     getLatestScoresForAccounts([accountId]),
     prisma.healthTierDef.findMany({ orderBy: { minScore: "desc" } }),
@@ -75,18 +75,43 @@ export async function getAccountDetail(accountId: string) {
     prisma.user.findMany({ orderBy: { name: "asc" } }),
     prisma.sponsor.findMany({ orderBy: { name: "asc" } }),
     prisma.segmentDef.findMany({ orderBy: { sortOrder: "asc" } }),
+    prisma.contact.findMany({ where: { accountId }, orderBy: [{ departed: "asc" }, { createdAt: "asc" }] }),
+    prisma.expansionOpportunity.findMany({ where: { accountId }, orderBy: [{ status: "asc" }, { createdAt: "desc" }] }),
   ]);
 
   const currentScores = scoresByAccount.get(accountId) ?? new Map();
   const accountHealth = health.get(accountId);
 
-  const playbookOr: Array<{ segmentKey: string } | { tierKey: string }> = [{ segmentKey: account.segmentKey }];
-  if (accountHealth?.tierKey) playbookOr.push({ tierKey: accountHealth.tierKey });
-
+  // A playbook matches an account when every scope field it sets (segment/tier/lifecycle)
+  // agrees with the account — a null field is a wildcard. This lets a single Playbook be
+  // segment-only (routine cadence), tier-only (intervention, any segment), segment+tier
+  // together (Matt's 9-cell matrix — a distinct play per segment per tier band), or
+  // lifecycle-only, all via the same three nullable columns — no new schema needed.
   const playbooks = await prisma.playbook.findMany({
-    where: { OR: playbookOr },
+    where: {
+      AND: [
+        { OR: [{ segmentKey: null }, { segmentKey: account.segmentKey }] },
+        { OR: [{ tierKey: null }, ...(accountHealth?.tierKey ? [{ tierKey: accountHealth.tierKey }] : [])] },
+        { OR: [{ lifecycleStage: null }, ...(accountHealth?.lifecycleStage ? [{ lifecycleStage: accountHealth.lifecycleStage }] : [])] },
+        { OR: [{ segmentKey: { not: null } }, { tierKey: { not: null } }, { lifecycleStage: { not: null } }] },
+      ],
+    },
     include: { tasks: { orderBy: { sortOrder: "asc" } } },
   });
 
-  return { account, indicators, currentScores, tiers, health: accountHealth, tasks, activity, owners, sponsors, segments, playbooks };
+  return {
+    account,
+    indicators,
+    currentScores,
+    tiers,
+    health: accountHealth,
+    tasks,
+    activity,
+    owners,
+    sponsors,
+    segments,
+    playbooks,
+    contacts,
+    expansionOpportunities,
+  };
 }

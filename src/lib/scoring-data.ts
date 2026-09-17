@@ -1,7 +1,8 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { computeHealth, getDisplayTierKey, type HealthResult } from "@/lib/health-scoring";
-import type { ScoreValue } from "@prisma/client";
+import { deriveLifecycleStage, INELIGIBLE_INDICATOR_KEYS_BY_STAGE, type LifecycleStage } from "@/lib/lifecycle";
+import type { Account, IndicatorDef, ScoreValue } from "@prisma/client";
 
 export async function getActiveIndicators() {
   return prisma.indicatorDef.findMany({
@@ -36,14 +37,51 @@ export async function getLatestScoresForAccounts(accountIds: string[]) {
   return byAccount;
 }
 
-export type AccountHealth = HealthResult & { displayTierKey: string | null };
+type LifecycleInput = Pick<Account, "dropped" | "activeSearches" | "lastPlacementDate" | "createdAt">;
+
+/**
+ * Lifecycle stage depends on the computed tier, and eligibility (which
+ * indicators are even in scope) depends on lifecycle stage — so this runs
+ * computeHealth twice: once unfiltered to get a preliminary tier, then
+ * again with stage-ineligible indicators forced to MISSING (reusing the
+ * existing renormalization path, not a new weight dimension) for the real
+ * result.
+ */
+function computeHealthWithLifecycle(
+  indicators: Pick<IndicatorDef, "id" | "key" | "label">[],
+  weightByIndicatorId: Map<string, number>,
+  currentValueByIndicatorId: Map<string, ScoreValue>,
+  tiers: { key: string; minScore: number }[],
+  account: LifecycleInput
+): { health: HealthResult; lifecycleStage: LifecycleStage } {
+  const preliminary = computeHealth(indicators, weightByIndicatorId, currentValueByIndicatorId, tiers);
+  const lifecycleStage = deriveLifecycleStage(account, preliminary.tierKey);
+
+  const ineligibleKeys = new Set(INELIGIBLE_INDICATOR_KEYS_BY_STAGE[lifecycleStage] ?? []);
+  if (ineligibleKeys.size === 0) {
+    return { health: preliminary, lifecycleStage };
+  }
+
+  const filteredValues = new Map(currentValueByIndicatorId);
+  for (const indicator of indicators) {
+    if (ineligibleKeys.has(indicator.key)) filteredValues.set(indicator.id, "MISSING");
+  }
+
+  const health = computeHealth(indicators, weightByIndicatorId, filteredValues, tiers);
+  return { health, lifecycleStage };
+}
+
+export type AccountHealth = HealthResult & { displayTierKey: string | null; lifecycleStage: LifecycleStage };
 
 export async function computeHealthForAccounts(accountIds: string[]): Promise<Map<string, AccountHealth>> {
   const [indicators, tiers, scoresByAccount, accounts, allWeights] = await Promise.all([
     getActiveIndicators(),
     getTiers(),
     getLatestScoresForAccounts(accountIds),
-    prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, dropped: true, segmentKey: true } }),
+    prisma.account.findMany({
+      where: { id: { in: accountIds } },
+      select: { id: true, dropped: true, segmentKey: true, activeSearches: true, lastPlacementDate: true, createdAt: true },
+    }),
     prisma.indicatorWeight.findMany(),
   ]);
 
@@ -60,10 +98,17 @@ export async function computeHealthForAccounts(accountIds: string[]): Promise<Ma
     const account = accountById.get(accountId);
     const scores = scoresByAccount.get(accountId) ?? new Map();
     const weights = (account && weightsBySegment.get(account.segmentKey)) ?? new Map();
-    const health = computeHealth(indicators, weights, scores, tiers);
+    const { health, lifecycleStage } = computeHealthWithLifecycle(
+      indicators,
+      weights,
+      scores,
+      tiers,
+      account ?? { dropped: false, activeSearches: 0, lastPlacementDate: null, createdAt: new Date() }
+    );
     result.set(accountId, {
       ...health,
       displayTierKey: getDisplayTierKey(account?.dropped ?? false, health.tierKey),
+      lifecycleStage,
     });
   }
 
@@ -71,7 +116,10 @@ export async function computeHealthForAccounts(accountIds: string[]): Promise<Ma
 }
 
 export async function recomputeAndSnapshot(accountId: string) {
-  const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId }, select: { segmentKey: true } });
+  const account = await prisma.account.findUniqueOrThrow({
+    where: { id: accountId },
+    select: { segmentKey: true, dropped: true, activeSearches: true, lastPlacementDate: true, createdAt: true },
+  });
 
   const [indicators, tiers, scoresByAccount, weights] = await Promise.all([
     getActiveIndicators(),
@@ -81,7 +129,7 @@ export async function recomputeAndSnapshot(accountId: string) {
   ]);
 
   const scores = scoresByAccount.get(accountId) ?? new Map();
-  const health = computeHealth(indicators, weights, scores, tiers);
+  const { health } = computeHealthWithLifecycle(indicators, weights, scores, tiers, account);
 
   if (health.compositeScore !== null && health.tierKey !== null) {
     await prisma.healthSnapshot.create({

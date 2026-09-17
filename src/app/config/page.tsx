@@ -95,7 +95,7 @@ export default async function ConfigPage() {
                       <span className="text-xs text-slate-400">
                         ({task.cadence.replace(/_/g, " ")}
                         {task.offsetDays ? `, +${task.offsetDays}d` : ""}
-                        {task.triggerIndicatorKey ? `, fires on ${task.triggerIndicatorKey} = Red` : ""})
+                        {task.triggerKey ? `, fires on ${task.triggerKey} = ${task.triggerValue}` : ""})
                       </span>
                     </span>
                     <form action={deletePlaybookTaskAction}>
@@ -118,13 +118,18 @@ export default async function ConfigPage() {
                   <option value="on_trigger">Event-triggered only</option>
                 </select>
                 <input type="number" name="offsetDays" placeholder="Offset days" className="w-28 rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" />
-                <select name="triggerIndicatorKey" defaultValue="" className="rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" title="Optional: fire this task immediately when the chosen indicator grades Red">
+                <select name="triggerIndicatorKey" defaultValue="" className="rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" title="Optional: fire this task immediately when the chosen indicator grades to the selected value">
                   <option value="">No trigger (scheduled only)</option>
                   {indicators.map((indicator) => (
                     <option key={indicator.key} value={indicator.key}>
-                      Trigger on {indicator.label} = Red
+                      Trigger on {indicator.label}
                     </option>
                   ))}
+                </select>
+                <select name="triggerValue" defaultValue="RED" className="rounded-md border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800" title="Which grade of the chosen indicator fires this task">
+                  <option value="RED">= Red (escalation)</option>
+                  <option value="YELLOW">= Yellow</option>
+                  <option value="GREEN">= Green (expansion signal)</option>
                 </select>
                 <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
                   Add task

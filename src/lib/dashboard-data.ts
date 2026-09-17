@@ -1,15 +1,17 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { computeHealthForAccounts } from "@/lib/scoring-data";
-import { DROPPED_TIER_KEY } from "@/lib/health-scoring";
+import { getEarliestOpenTaskByAccount } from "@/lib/accounts-data";
+import { LIFECYCLE_STAGE_LABEL, type LifecycleStage } from "@/lib/lifecycle";
+
+const AT_RISK_TIER_KEYS = new Set(["NEEDS_WORK", "BAD"]);
 
 export async function getPortfolioOverview() {
-  const [accounts, tiers, segments] = await Promise.all([
+  const [accounts, tiers] = await Promise.all([
     prisma.account.findMany({
       include: { owner: true, sponsor: true, segment: true },
     }),
     prisma.healthTierDef.findMany({ orderBy: { minScore: "desc" } }),
-    prisma.segmentDef.findMany({ orderBy: { sortOrder: "asc" } }),
   ]);
 
   const healthByAccount = await computeHealthForAccounts(accounts.map((a) => a.id));
@@ -25,38 +27,151 @@ export async function getPortfolioOverview() {
   const totalRevenue = accounts.reduce((sum, a) => sum + a.ttmRevenue, 0);
 
   const tierCounts = new Map<string, number>();
+  const lifecycleCounts = new Map<LifecycleStage, number>();
+  let scoredCount = 0;
+  let scoredSum = 0;
+  let revenueAtRisk = 0;
+
   for (const account of accounts) {
-    const key = healthByAccount.get(account.id)?.displayTierKey ?? "UNSCORED";
+    const health = healthByAccount.get(account.id);
+    const key = health?.displayTierKey ?? "UNSCORED";
     tierCounts.set(key, (tierCounts.get(key) ?? 0) + 1);
+
+    if (health?.lifecycleStage) {
+      lifecycleCounts.set(health.lifecycleStage, (lifecycleCounts.get(health.lifecycleStage) ?? 0) + 1);
+    }
+
+    if (health?.compositeScore != null && !account.dropped) {
+      scoredCount++;
+      scoredSum += health.compositeScore;
+      if (health.tierKey && AT_RISK_TIER_KEYS.has(health.tierKey)) {
+        revenueAtRisk += account.ttmRevenue * (1 - health.compositeScore);
+      }
+    }
   }
 
-  const importantSegmentKeys = segments
-    .filter((s) => s.sortOrder <= 1) // High + Medium, ranked by sortOrder ascending
-    .map((s) => s.key);
-
-  const highValueGreen = accounts.filter((account) => {
-    const tierKey = healthByAccount.get(account.id)?.displayTierKey;
-    const tier = tiers.find((t) => t.key === tierKey);
-    return importantSegmentKeys.includes(account.segmentKey) && tier && tier.minScore >= 0.7;
-  });
-
-  const importantAtRisk = accounts.filter((account) => {
-    const tierKey = healthByAccount.get(account.id)?.displayTierKey;
-    if (tierKey === DROPPED_TIER_KEY) return importantSegmentKeys.includes(account.segmentKey);
-    const tier = tiers.find((t) => t.key === tierKey);
-    return importantSegmentKeys.includes(account.segmentKey) && tier && tier.minScore < 0.7;
-  });
+  const meanScore = scoredCount > 0 ? Math.round((scoredSum / scoredCount) * 100) : null;
 
   return {
     accountCount: accounts.length,
     totalRevenue,
     tiers,
     tierCounts,
+    lifecycleCounts,
+    meanScore,
+    revenueAtRisk,
     overdueCount,
     dueSoonCount,
-    highValueGreen: highValueGreen.map((a) => ({ account: a, health: healthByAccount.get(a.id) })),
-    importantAtRisk: importantAtRisk.map((a) => ({ account: a, health: healthByAccount.get(a.id) })),
   };
+}
+
+export const LIFECYCLE_STAGE_ORDER: LifecycleStage[] = ["NEW", "ACTIVE_SEARCH", "WARM_QUIET", "AT_RISK", "DROPPED"];
+export { LIFECYCLE_STAGE_LABEL };
+
+/** Composite-score delta (0-100 scale) between an account's two most recent snapshots, when both exist. */
+async function getRecentScoreDeltas(accountIds: string[]): Promise<Map<string, number>> {
+  if (accountIds.length === 0) return new Map();
+  const snapshots = await prisma.healthSnapshot.findMany({
+    where: { accountId: { in: accountIds } },
+    orderBy: [{ accountId: "asc" }, { computedAt: "desc" }],
+    select: { accountId: true, compositeScore: true, computedAt: true },
+  });
+
+  const byAccount = new Map<string, typeof snapshots>();
+  for (const snapshot of snapshots) {
+    if (!byAccount.has(snapshot.accountId)) byAccount.set(snapshot.accountId, []);
+    byAccount.get(snapshot.accountId)!.push(snapshot);
+  }
+
+  const deltas = new Map<string, number>();
+  for (const [accountId, list] of byAccount) {
+    if (list.length >= 2) {
+      deltas.set(accountId, Math.round((list[0].compositeScore - list[1].compositeScore) * 100));
+    }
+  }
+  return deltas;
+}
+
+export type PriorityQueueRow = {
+  accountId: string;
+  accountName: string;
+  segmentLabel: string;
+  ownerName: string;
+  tierKey: string | null;
+  tierLabel: string;
+  tierColor: string;
+  score: number | null;
+  trend: number | null;
+  revenueAtRisk: number;
+  lifecycleStage: LifecycleStage;
+  nextPlay: string | null;
+  championDeparted: boolean;
+};
+
+/**
+ * The daily worklist: Needs Work / Bad accounts ranked by dollars exposed
+ * rather than by score — a Yellow $300K account can outrank a Red $60K one.
+ */
+export async function getPriorityQueue(limit = 12): Promise<PriorityQueueRow[]> {
+  const accounts = await prisma.account.findMany({
+    where: { dropped: false },
+    include: { owner: true, segment: true },
+  });
+
+  const [healthByAccount, tiers, nextActionByAccount] = await Promise.all([
+    computeHealthForAccounts(accounts.map((a) => a.id)),
+    prisma.healthTierDef.findMany(),
+    getEarliestOpenTaskByAccount(accounts.map((a) => a.id)),
+  ]);
+
+  const atRisk = accounts.filter((a) => {
+    const tierKey = healthByAccount.get(a.id)?.tierKey;
+    return tierKey ? AT_RISK_TIER_KEYS.has(tierKey) : false;
+  });
+
+  const [trendByAccount, departedChampions] = await Promise.all([
+    getRecentScoreDeltas(atRisk.map((a) => a.id)),
+    prisma.contact.findMany({
+      where: { accountId: { in: atRisk.map((a) => a.id) }, roleType: "CHAMPION", departed: true },
+      select: { accountId: true },
+    }),
+  ]);
+  const departedChampionAccountIds = new Set(departedChampions.map((c) => c.accountId));
+
+  const rows: PriorityQueueRow[] = atRisk.map((account) => {
+    const health = healthByAccount.get(account.id)!;
+    const tier = tiers.find((t) => t.key === health.tierKey);
+    const revenueAtRisk = health.compositeScore != null ? account.ttmRevenue * (1 - health.compositeScore) : account.ttmRevenue;
+    return {
+      accountId: account.id,
+      accountName: account.name,
+      segmentLabel: account.segment.label,
+      ownerName: account.owner.name,
+      tierKey: health.tierKey,
+      tierLabel: tier?.label ?? "Unscored",
+      tierColor: tier?.color ?? "slate",
+      score: health.compositeScore != null ? Math.round(health.compositeScore * 100) : null,
+      trend: trendByAccount.get(account.id) ?? null,
+      revenueAtRisk,
+      lifecycleStage: health.lifecycleStage,
+      nextPlay: nextActionByAccount.get(account.id)?.title ?? null,
+      championDeparted: departedChampionAccountIds.has(account.id),
+    };
+  });
+
+  return rows.sort((a, b) => b.revenueAtRisk - a.revenueAtRisk).slice(0, limit);
+}
+
+const LIKELIHOOD_RANK = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+
+export async function getOpenExpansionOpportunities() {
+  const opportunities = await prisma.expansionOpportunity.findMany({
+    where: { status: "OPEN" },
+    include: { account: { include: { segment: true } }, createdBy: true },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  return opportunities.sort((a, b) => LIKELIHOOD_RANK[a.likelihood] - LIKELIHOOD_RANK[b.likelihood]);
 }
 
 export async function getOverdueAndUpcomingTasks() {

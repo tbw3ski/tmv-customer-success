@@ -45,6 +45,25 @@ enum Outcome {
   REFERENCEABLE
 }
 
+enum ContactRoleType {
+  CHAMPION
+  ECONOMIC_BUYER
+  HIRING_MANAGER
+  OTHER
+}
+
+enum ExpansionLikelihood {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum ExpansionStatus {
+  OPEN
+  WON
+  LOST
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
@@ -53,10 +72,13 @@ model User {
   role         Role     @default(ACCOUNT_OWNER)
   createdAt    DateTime @default(now())
 
-  ownedAccounts   Account[]        @relation("AccountOwner")
-  scoresGiven     IndicatorScore[]
-  activityEntries ActivityEntry[]
-  tasksOwned      Task[]
+  slackUserId String? // resolved once via Slack's users.lookupByEmail — enables DM nudges
+
+  ownedAccounts          Account[]              @relation("AccountOwner")
+  scoresGiven            IndicatorScore[]
+  activityEntries        ActivityEntry[]
+  tasksOwned             Task[]
+  expansionOpportunities ExpansionOpportunity[]
 }
 
 model Sponsor {
@@ -134,20 +156,63 @@ model Account {
   segment           SegmentDef @relation(fields: [segmentKey], references: [key])
   ttmRevenue        Float      @default(0)
   searchesCompleted Int        @default(0)
+  activeSearches    Int        @default(0) // lightweight manual stand-in for what a CRM integration will
+  // eventually feed automatically — not a tracked search entity, just a count. Feeds lifecycle-stage
+  // derivation (see src/lib/lifecycle.ts). This app tracks clients, not individual searches.
   lastPlacementDate DateTime?
   dropped           Boolean    @default(false)
   notes             String?
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
 
-  indicatorScores IndicatorScore[]
-  healthSnapshots HealthSnapshot[]
-  tasks           Task[]
-  activityEntries ActivityEntry[]
+  indicatorScores        IndicatorScore[]
+  healthSnapshots        HealthSnapshot[]
+  tasks                  Task[]
+  activityEntries        ActivityEntry[]
+  contacts               Contact[]
+  expansionOpportunities ExpansionOpportunity[]
 
   @@index([segmentKey])
   @@index([ownerId])
   @@index([sponsorId])
+}
+
+// Real stakeholder records per account — gives indicators like "champion departure"
+// and drafted outreach an actual person to reference instead of an abstract flag.
+model Contact {
+  id         String          @id @default(cuid())
+  accountId  String
+  account    Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name       String
+  title      String?
+  roleType   ContactRoleType @default(OTHER)
+  email      String?
+  phone      String?
+  departed   Boolean         @default(false)
+  departedAt DateTime?
+  notes      String?
+  createdAt  DateTime        @default(now())
+
+  @@index([accountId])
+}
+
+// A forecasted growth opportunity — replaces a binary "positioned to renew" flag
+// with something leadership can actually see a pipeline of.
+model ExpansionOpportunity {
+  id             String              @id @default(cuid())
+  accountId      String
+  account        Account             @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  description    String
+  expectedRole   String?
+  expectedTiming String? // freeform, e.g. "Q2 2027" — not a strict date
+  likelihood     ExpansionLikelihood @default(MEDIUM)
+  status         ExpansionStatus     @default(OPEN)
+  createdById    String
+  createdBy      User                @relation(fields: [createdById], references: [id])
+  createdAt      DateTime            @default(now())
+  closedAt       DateTime?
+
+  @@index([accountId, status])
 }
 
 model IndicatorScore {
@@ -182,28 +247,36 @@ model HealthSnapshot {
 // tier (an intervention playbook, e.g. the "Red Account Playbook" triggered
 // when an account flips to Needs Work / Bad, independent of segment).
 model Playbook {
-  id          String         @id @default(cuid())
-  segmentKey  String?
-  segment     SegmentDef?    @relation(fields: [segmentKey], references: [key])
-  tierKey     String?
-  tier        HealthTierDef? @relation(fields: [tierKey], references: [key])
-  title       String
-  description String?
+  id             String         @id @default(cuid())
+  segmentKey     String?
+  segment        SegmentDef?    @relation(fields: [segmentKey], references: [key])
+  tierKey        String?
+  tier           HealthTierDef? @relation(fields: [tierKey], references: [key])
+  lifecycleStage String? // e.g. "NEW" | "WARM_QUIET" — see src/lib/lifecycle.ts. A third optional
+  // OR-matched dimension alongside segment/tier, same pattern as the existing two.
+  title          String
+  description    String?
 
   tasks PlaybookTask[]
 }
 
 model PlaybookTask {
-  id                  String   @id @default(cuid())
-  playbookId          String
-  playbook            Playbook @relation(fields: [playbookId], references: [id], onDelete: Cascade)
-  title               String
-  description         String?
-  cadence             String // e.g. "post_placement_90d" | "quarterly" | "annual" | "semiannual" | "on_trigger"
-  offsetDays          Int? // days after trigger event (e.g. placement date) the task is due
-  triggerIndicatorKey String? // IndicatorDef.key — when set, this task is generated the moment
-  // that indicator's current grade is recorded as RED, independent of the daily cadence check
-  sortOrder           Int
+  id                    String     @id @default(cuid())
+  playbookId            String
+  playbook              Playbook   @relation(fields: [playbookId], references: [id], onDelete: Cascade)
+  title                 String
+  description           String?
+  cadence               String // e.g. "post_placement_90d" | "quarterly" | "annual" | "semiannual" | "on_trigger"
+  offsetDays            Int? // days after trigger event (e.g. placement date) the task is due
+  triggerKey            String? // an IndicatorDef.key OR a named system event (e.g. "CHAMPION_DEPARTED"
+  // or "SCORE_FALLING") — when set, this task is generated the moment that signal fires,
+  // independent of the daily cadence check.
+  triggerValue          ScoreValue @default(RED) // which grade of triggerKey (when it's an indicator
+  // key) fires this — RED for an escalation, GREEN for an expansion signal, etc. Ignored for named
+  // system events, which aren't graded.
+  requiresOutreachDraft Boolean    @default(false) // marks templates that warrant a drafted message +
+  // Slack nudge when generated (see src/lib/draft-outreach.ts) — internal-only tasks stay false.
+  sortOrder             Int
 
   generatedTasks Task[]
 }
@@ -222,6 +295,13 @@ model Task {
   sourcePlaybookTask   PlaybookTask? @relation(fields: [sourcePlaybookTaskId], references: [id])
   completedAt          DateTime?
   createdAt            DateTime      @default(now())
+
+  draftContent   String? // drafted outreach message, generated for requiresOutreachDraft templates —
+  // lives in-app for the owner to review/copy; never sent by the app itself.
+  nudgeSentAt    DateTime? // set once when the Slack DM first goes out, so a task nudges once on
+  // creation, not every cron run — "Nudge again" resends manually regardless of this.
+  slackChannelId String? // the DM channel the nudge was posted to
+  slackMessageTs String? // correlates button clicks and thread replies back to this task
 
   @@index([accountId, status, dueDate])
 }

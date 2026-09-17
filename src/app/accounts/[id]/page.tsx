@@ -4,6 +4,7 @@ import { getAccountDetail } from "@/lib/accounts-data";
 import { Card, CardHeader, CardBody } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { tierColorClasses, SCORE_VALUE_CLASSES, SCORE_VALUE_LABEL } from "@/lib/tier-style";
+import { LIFECYCLE_STAGE_LABEL } from "@/lib/lifecycle";
 import {
   updateIndicatorScoreAction,
   updateAccountFieldsAction,
@@ -12,6 +13,8 @@ import {
   addActivityNoteAction,
   generatePlaybookTasksAction,
 } from "@/lib/actions/account-actions";
+import { addContactAction, markContactDepartedAction } from "@/lib/actions/contact-actions";
+import { createExpansionOpportunityAction, updateExpansionStatusAction } from "@/lib/actions/expansion-actions";
 import { formatDistanceToNow } from "date-fns";
 
 function currency(value: number) {
@@ -28,7 +31,7 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
   const data = await getAccountDetail(id);
   if (!data) notFound();
 
-  const { account, currentScores, tiers, health, tasks, activity, owners, sponsors, segments, playbooks } = data;
+  const { account, currentScores, tiers, health, tasks, activity, owners, sponsors, segments, playbooks, contacts, expansionOpportunities } = data;
 
   const displayTier = tiers.find((t) => t.key === health?.displayTierKey);
   const isDropped = health?.displayTierKey === "DROPPED";
@@ -38,8 +41,18 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
   // already ordered by dueDate asc via the query in getAccountDetail).
   const nextAction = openTasks[0] ?? null;
 
-  const segmentPlaybooks = playbooks.filter((p) => p.segmentKey === account.segmentKey);
-  const interventionPlaybooks = playbooks.filter((p) => p.tierKey && p.tierKey === health?.tierKey);
+  // Every returned playbook already matches this account (see getAccountDetail's query) —
+  // this just sorts each into one display section. Tier takes precedence: a playbook with
+  // both segmentKey and tierKey set (Matt's segment×tier matrix) is a distinct intervention,
+  // not a routine cadence item, even though its segmentKey also matches.
+  const interventionPlaybooks = playbooks.filter((p) => p.tierKey);
+  const lifecyclePlaybooks = playbooks.filter((p) => !p.tierKey && p.lifecycleStage);
+  const segmentPlaybooks = playbooks.filter((p) => !p.tierKey && !p.lifecycleStage);
+
+  const activeContacts = contacts.filter((c) => !c.departed);
+  const departedContacts = contacts.filter((c) => c.departed);
+  const openExpansions = expansionOpportunities.filter((e) => e.status === "OPEN");
+  const closedExpansions = expansionOpportunities.filter((e) => e.status !== "OPEN");
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
@@ -62,6 +75,9 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {health?.lifecycleStage && (
+            <Badge colorClasses={tierColorClasses("slate")}>{LIFECYCLE_STAGE_LABEL[health.lifecycleStage]}</Badge>
+          )}
           {isDropped ? (
             <Badge colorClasses={tierColorClasses("slate")}>Dropped</Badge>
           ) : displayTier ? (
@@ -278,10 +294,158 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                   ))}
                 </div>
               )}
+              {lifecyclePlaybooks.length > 0 && (
+                <div>
+                  <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {health?.lifecycleStage ? LIFECYCLE_STAGE_LABEL[health.lifecycleStage] : "Lifecycle"}
+                  </p>
+                  {lifecyclePlaybooks.map((pb) => (
+                    <PlaybookBlock key={pb.id} title={pb.title} description={pb.description} tasks={pb.tasks} />
+                  ))}
+                </div>
+              )}
               {segmentPlaybooks.map((pb) => (
                 <PlaybookBlock key={pb.id} title={pb.title} description={pb.description} tasks={pb.tasks} />
               ))}
               {playbooks.length === 0 && <p className="text-sm text-slate-500">No playbook configured for this segment yet.</p>}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold">Contacts</h2>
+            </CardHeader>
+            <CardBody className="space-y-3">
+              <div className="space-y-2">
+                {activeContacts.length === 0 && <p className="text-sm text-slate-500">No contacts yet.</p>}
+                {activeContacts.map((contact) => (
+                  <div key={contact.id} className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 dark:border-slate-800">
+                    <div>
+                      <p className="text-sm font-medium">
+                        {contact.name}{" "}
+                        {contact.roleType === "CHAMPION" && (
+                          <span className="text-xs font-normal text-slate-400">(Champion)</span>
+                        )}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {contact.title ?? contact.roleType.replace(/_/g, " ")}
+                        {contact.email && <> · {contact.email}</>}
+                      </p>
+                    </div>
+                    <form action={markContactDepartedAction}>
+                      <input type="hidden" name="contactId" value={contact.id} />
+                      <input type="hidden" name="accountId" value={account.id} />
+                      <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+                        Mark departed
+                      </button>
+                    </form>
+                  </div>
+                ))}
+              </div>
+
+              {departedContacts.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-xs text-slate-500">{departedContacts.length} departed</summary>
+                  <div className="mt-2 space-y-1">
+                    {departedContacts.map((contact) => (
+                      <p key={contact.id} className="text-xs text-slate-500 line-through">
+                        {contact.name} — {contact.title ?? contact.roleType.replace(/_/g, " ")}
+                      </p>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              <form action={addContactAction} className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <input type="hidden" name="accountId" value={account.id} />
+                <input name="name" required placeholder="Name" className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                <div className="flex flex-wrap gap-2">
+                  <input name="title" placeholder="Title (optional)" className="flex-1 min-w-[8rem] rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                  <select name="roleType" defaultValue="OTHER" className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+                    <option value="CHAMPION">Champion</option>
+                    <option value="ECONOMIC_BUYER">Economic buyer</option>
+                    <option value="HIRING_MANAGER">Hiring manager</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+                <input name="email" type="email" placeholder="Email (optional)" className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                <button type="submit" className="w-full rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light dark:bg-brand-gold dark:text-brand-navy">
+                  Add contact
+                </button>
+              </form>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold">Expansion opportunities</h2>
+            </CardHeader>
+            <CardBody className="space-y-3">
+              <div className="space-y-2">
+                {openExpansions.length === 0 && <p className="text-sm text-slate-500">No open opportunities.</p>}
+                {openExpansions.map((exp) => (
+                  <div key={exp.id} className="rounded-md border border-slate-200 px-3 py-2 dark:border-slate-800">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-medium">{exp.description}</p>
+                        <p className="text-xs text-slate-500">
+                          {exp.expectedRole && <>{exp.expectedRole} · </>}
+                          {exp.expectedTiming && <>{exp.expectedTiming} · </>}
+                          {exp.likelihood.charAt(0) + exp.likelihood.slice(1).toLowerCase()} likelihood
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        <form action={updateExpansionStatusAction}>
+                          <input type="hidden" name="id" value={exp.id} />
+                          <input type="hidden" name="accountId" value={account.id} />
+                          <input type="hidden" name="status" value="WON" />
+                          <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+                            Won
+                          </button>
+                        </form>
+                        <form action={updateExpansionStatusAction}>
+                          <input type="hidden" name="id" value={exp.id} />
+                          <input type="hidden" name="accountId" value={account.id} />
+                          <input type="hidden" name="status" value="LOST" />
+                          <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+                            Lost
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {closedExpansions.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-xs text-slate-500">{closedExpansions.length} closed</summary>
+                  <div className="mt-2 space-y-1">
+                    {closedExpansions.map((exp) => (
+                      <p key={exp.id} className="text-xs text-slate-500 line-through">
+                        {exp.description} — {exp.status}
+                      </p>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              <form action={createExpansionOpportunityAction} className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <input type="hidden" name="accountId" value={account.id} />
+                <input name="description" required placeholder="Opportunity description" className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                <div className="flex flex-wrap gap-2">
+                  <input name="expectedRole" placeholder="Expected role (optional)" className="flex-1 min-w-[8rem] rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                  <input name="expectedTiming" placeholder="Timing (optional)" className="flex-1 min-w-[6rem] rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                </div>
+                <select name="likelihood" defaultValue="MEDIUM" className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+                  <option value="LOW">Low likelihood</option>
+                  <option value="MEDIUM">Medium likelihood</option>
+                  <option value="HIGH">High likelihood</option>
+                </select>
+                <button type="submit" className="w-full rounded-md bg-brand-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-navy-light dark:bg-brand-gold dark:text-brand-navy">
+                  Add opportunity
+                </button>
+              </form>
             </CardBody>
           </Card>
         </div>

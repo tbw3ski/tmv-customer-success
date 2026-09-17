@@ -24,3 +24,25 @@ export const SCORE_VALUE_CLASSES: Record<string, string> = {
   GREEN: TIER_COLOR_CLASSES.green,
   MISSING: TIER_COLOR_CLASSES.slate,
 };
+
+// Solid hex tokens for the two chart contexts (stacked bars, score sparklines) where
+// Tailwind's tinted badge classes above aren't precise enough. Only covers the four
+// real HealthTierDef.color values — Dropped/Unscored are synthetic categories handled
+// separately by the callers (both happen to share "slate" as their badge color).
+export const TIER_COLOR_VAR: Record<string, string> = {
+  emerald: "var(--tier-excellent)",
+  green: "var(--tier-ok)",
+  amber: "var(--tier-needs)",
+  red: "var(--tier-bad)",
+};
+
+// Lifecycle stage is a distinct dimension from health tier (engagement recency vs.
+// performance) — deliberately a different hue family so the two never read as the
+// same signal. Var names come from the lc-* tokens in globals.css.
+export const LIFECYCLE_COLOR_VAR: Record<string, string> = {
+  NEW: "var(--lc-new)",
+  ACTIVE_SEARCH: "var(--lc-active-search)",
+  WARM_QUIET: "var(--lc-warm-quiet)",
+  AT_RISK: "var(--lc-at-risk)",
+  DROPPED: "var(--lc-dropped)",
+};
