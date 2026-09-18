@@ -5,6 +5,11 @@ import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth-helpers";
 import { recomputeAndSnapshot } from "@/lib/scoring-data";
 import { generatePostPlacementTasks, generateDuePlaybookTasks, fireEventTriggeredTasks } from "@/lib/playbook-automation";
+import { completeTask } from "@/lib/task-core";
+import { draftOutreachMessage } from "@/lib/draft-outreach";
+import { sendSlackDM } from "@/lib/slack";
+import { LIFECYCLE_STAGE_LABEL } from "@/lib/lifecycle";
+import { computeHealthForAccounts } from "@/lib/scoring-data";
 import type { ScoreValue } from "@prisma/client";
 
 export async function updateIndicatorScoreAction(formData: FormData) {
@@ -100,13 +105,54 @@ export async function completeTaskAction(formData: FormData) {
   const user = await requireUser();
   const taskId = String(formData.get("taskId"));
   const accountId = String(formData.get("accountId"));
-  const task = await prisma.task.update({
+  await completeTask(taskId, user.id);
+  revalidatePath(`/accounts/${accountId}`);
+  revalidatePath("/");
+}
+
+/**
+ * Manual "Nudge again" — callable by anyone on any account (exec-wide action,
+ * per the plan), regardless of whether a draft/nudge already went out. Drafts
+ * on demand if the task has none yet, then (re)sends via Slack — a no-op,
+ * logged, if Slack isn't connected.
+ */
+export async function nudgeOwnerAction(formData: FormData) {
+  await requireUser();
+  const taskId = String(formData.get("taskId"));
+  const accountId = String(formData.get("accountId"));
+
+  const task = await prisma.task.findUniqueOrThrow({
     where: { id: taskId },
-    data: { status: "DONE", completedAt: new Date() },
+    include: { owner: true, account: { include: { segment: true, contacts: true } } },
   });
-  await prisma.activityEntry.create({
-    data: { accountId, type: "TASK_COMPLETED", content: `Completed: ${task.title}`, createdById: user.id },
+
+  let draftContent = task.draftContent;
+  if (!draftContent) {
+    const health = (await computeHealthForAccounts([accountId])).get(accountId);
+    const champion = task.account.contacts.find((c) => c.roleType === "CHAMPION" && !c.departed);
+    draftContent = await draftOutreachMessage({
+      accountName: task.account.name,
+      segmentLabel: task.account.segment.label,
+      lifecycleLabel: health?.lifecycleStage ? LIFECYCLE_STAGE_LABEL[health.lifecycleStage] : "Unknown",
+      ownerName: task.owner.name,
+      taskTitle: task.title,
+      taskDescription: task.description,
+      championName: champion?.name ?? null,
+      championTitle: champion?.title ?? null,
+      missingIndicatorLabels: health?.breakdown.missingIndicatorLabels ?? [],
+    });
+  }
+
+  const sent = await sendSlackDM(task.owner.slackUserId, task.id, task.title, draftContent);
+
+  await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      draftContent,
+      ...(sent ? { nudgeSentAt: new Date(), slackChannelId: sent.channel, slackMessageTs: sent.ts } : {}),
+    },
   });
+
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/");
 }

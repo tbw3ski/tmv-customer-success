@@ -1,6 +1,9 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
-import { recomputeAndSnapshot } from "@/lib/scoring-data";
+import { recomputeAndSnapshot, computeHealthForAccounts } from "@/lib/scoring-data";
+import { draftOutreachMessage } from "@/lib/draft-outreach";
+import { sendSlackDM } from "@/lib/slack";
+import { LIFECYCLE_STAGE_LABEL } from "@/lib/lifecycle";
 import type { ActivityType, ScoreValue } from "@prisma/client";
 
 // A composite score drop of this size or more between an account's two most recent
@@ -8,6 +11,53 @@ import type { ActivityType, ScoreValue } from "@prisma/client";
 const FALLING_SCORE_DROP = 0.15;
 
 const RECURRING_CADENCES = ["quarterly", "semiannual", "annual"];
+
+/**
+ * When a template is marked requiresOutreachDraft, drafts a message and sends
+ * a Slack nudge the moment its task is generated — internal-only tasks (the
+ * vast majority) skip this entirely. sendSlackDM already no-ops safely
+ * without SLACK_BOT_TOKEN or a resolved owner slackUserId; draftOutreachMessage
+ * falls back to a labeled placeholder without ANTHROPIC_API_KEY. Either way,
+ * task generation itself never fails because drafting or Slack is unavailable.
+ */
+async function draftAndNudgeIfNeeded(
+  taskId: string,
+  template: { title: string; description: string | null; requiresOutreachDraft: boolean },
+  accountId: string,
+  ownerId: string
+) {
+  if (!template.requiresOutreachDraft) return;
+
+  const [account, healthByAccount, owner] = await Promise.all([
+    prisma.account.findUniqueOrThrow({ where: { id: accountId }, include: { segment: true, contacts: true } }),
+    computeHealthForAccounts([accountId]),
+    prisma.user.findUniqueOrThrow({ where: { id: ownerId } }),
+  ]);
+  const health = healthByAccount.get(accountId);
+  const champion = account.contacts.find((c) => c.roleType === "CHAMPION" && !c.departed);
+
+  const draftContent = await draftOutreachMessage({
+    accountName: account.name,
+    segmentLabel: account.segment.label,
+    lifecycleLabel: health?.lifecycleStage ? LIFECYCLE_STAGE_LABEL[health.lifecycleStage] : "Unknown",
+    ownerName: owner.name,
+    taskTitle: template.title,
+    taskDescription: template.description,
+    championName: champion?.name ?? null,
+    championTitle: champion?.title ?? null,
+    missingIndicatorLabels: health?.breakdown.missingIndicatorLabels ?? [],
+  });
+
+  const sent = await sendSlackDM(owner.slackUserId, taskId, template.title, draftContent);
+
+  await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      draftContent,
+      ...(sent ? { nudgeSentAt: new Date(), slackChannelId: sent.channel, slackMessageTs: sent.ts } : {}),
+    },
+  });
+}
 
 /** Post-placement tasks are triggered by an event we already capture explicitly: a placement date being set. */
 export async function generatePostPlacementTasks(accountId: string, placementDate: Date) {
@@ -22,9 +72,10 @@ export async function generatePostPlacementTasks(accountId: string, placementDat
       where: { accountId, sourcePlaybookTaskId: template.id, dueDate },
     });
     if (!exists) {
-      await prisma.task.create({
+      const created = await prisma.task.create({
         data: { accountId, title: template.title, description: template.description, dueDate, ownerId: account.ownerId, sourcePlaybookTaskId: template.id },
       });
+      await draftAndNudgeIfNeeded(created.id, template, accountId, account.ownerId);
     }
   }
 }
@@ -51,9 +102,10 @@ export async function generateDuePlaybookTasks(accountId: string) {
     if (hasOpenTask) continue;
 
     const dueDate = new Date(now.getTime() + (template.offsetDays ?? 90) * 24 * 60 * 60 * 1000);
-    await prisma.task.create({
+    const createdTask = await prisma.task.create({
       data: { accountId, title: template.title, description: template.description, dueDate, ownerId: account.ownerId, sourcePlaybookTaskId: template.id },
     });
+    await draftAndNudgeIfNeeded(createdTask.id, template, accountId, account.ownerId);
     created++;
   }
   return created;
@@ -87,9 +139,10 @@ export async function fireTasksForTriggerKey(
     if (hasOpenTask) continue;
 
     const dueDate = new Date(Date.now() + (template.offsetDays ?? 2) * 24 * 60 * 60 * 1000);
-    await prisma.task.create({
+    const createdTask = await prisma.task.create({
       data: { accountId, title: template.title, description: template.description, dueDate, ownerId: account.ownerId, sourcePlaybookTaskId: template.id },
     });
+    await draftAndNudgeIfNeeded(createdTask.id, template, accountId, account.ownerId);
     await prisma.activityEntry.create({
       data: {
         accountId,

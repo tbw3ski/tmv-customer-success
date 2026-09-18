@@ -9,6 +9,8 @@ import {
 } from "@/lib/dashboard-data";
 import { Card, CardHeader, CardBody } from "@/components/ui/card";
 import { PriorityQueue } from "@/components/priority-queue";
+import { PendingSignals } from "@/components/pending-signals";
+import { getPendingSignals, getPendingSignalFormOptions } from "@/lib/pending-signals-data";
 import { TIER_COLOR_VAR, LIFECYCLE_COLOR_VAR } from "@/lib/tier-style";
 import { DROPPED_TIER_KEY } from "@/lib/health-scoring";
 import Link from "next/link";
@@ -30,11 +32,13 @@ function KpiTile({ label, value, caption }: { label: string; value: React.ReactN
 
 export default async function DashboardPage() {
   await requireUser();
-  const [overview, tasks, openExpansions, priorityQueue] = await Promise.all([
+  const [overview, tasks, openExpansions, priorityQueue, pendingSignals, signalFormOptions] = await Promise.all([
     getPortfolioOverview(),
     getOverdueAndUpcomingTasks(),
     getOpenExpansionOpportunities(),
     getPriorityQueue(),
+    getPendingSignals(),
+    getPendingSignalFormOptions(),
   ]);
 
   const droppedCount = overview.tierCounts.get(DROPPED_TIER_KEY) ?? 0;
@@ -68,6 +72,8 @@ export default async function DashboardPage() {
           alphabetically.
         </p>
       </div>
+
+      <PendingSignals signals={pendingSignals} options={signalFormOptions} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <KpiTile label="Clients" value={overview.accountCount} />

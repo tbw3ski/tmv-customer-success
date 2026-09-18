@@ -105,6 +105,9 @@ export type PriorityQueueRow = {
   revenueAtRisk: number;
   lifecycleStage: LifecycleStage;
   nextPlay: string | null;
+  nextPlayTaskId: string | null;
+  draftContent: string | null;
+  nudgeSentAt: Date | null;
   championDeparted: boolean;
 };
 
@@ -142,6 +145,7 @@ export async function getPriorityQueue(limit = 12): Promise<PriorityQueueRow[]> 
     const health = healthByAccount.get(account.id)!;
     const tier = tiers.find((t) => t.key === health.tierKey);
     const revenueAtRisk = health.compositeScore != null ? account.ttmRevenue * (1 - health.compositeScore) : account.ttmRevenue;
+    const nextAction = nextActionByAccount.get(account.id);
     return {
       accountId: account.id,
       accountName: account.name,
@@ -154,7 +158,10 @@ export async function getPriorityQueue(limit = 12): Promise<PriorityQueueRow[]> 
       trend: trendByAccount.get(account.id) ?? null,
       revenueAtRisk,
       lifecycleStage: health.lifecycleStage,
-      nextPlay: nextActionByAccount.get(account.id)?.title ?? null,
+      nextPlay: nextAction?.title ?? null,
+      nextPlayTaskId: nextAction?.id ?? null,
+      draftContent: nextAction?.draftContent ?? null,
+      nudgeSentAt: nextAction?.nudgeSentAt ?? null,
       championDeparted: departedChampionAccountIds.has(account.id),
     };
   });

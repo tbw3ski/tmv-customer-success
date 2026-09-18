@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { tierColorClasses, TIER_COLOR_VAR, LIFECYCLE_COLOR_VAR } from "@/lib/tier-style";
 import { LIFECYCLE_STAGE_LABEL } from "@/lib/lifecycle";
+import { DraftAndNudge } from "@/components/draft-and-nudge";
 import type { PriorityQueueRow } from "@/lib/dashboard-data";
 
 type ExpansionRow = {
@@ -25,6 +26,21 @@ const LIKELIHOOD_BADGE: Record<string, string> = {
   MEDIUM: tierColorClasses("amber"),
   LOW: tierColorClasses("slate"),
 };
+
+function NextPlayCell({ row }: { row: PriorityQueueRow }) {
+  if (!row.nextPlay) {
+    return <span className="text-slate-300 dark:text-slate-600">No open task</span>;
+  }
+
+  return (
+    <div>
+      <div className="mb-1.5">{row.nextPlay}</div>
+      {row.nextPlayTaskId && (
+        <DraftAndNudge taskId={row.nextPlayTaskId} accountId={row.accountId} draftContent={row.draftContent} nudgeSentAt={row.nudgeSentAt} />
+      )}
+    </div>
+  );
+}
 
 export function PriorityQueue({ atRisk, expansion }: { atRisk: PriorityQueueRow[]; expansion: ExpansionRow[] }) {
   const [tab, setTab] = useState<"risk" | "expansion">("risk");
@@ -137,7 +153,9 @@ export function PriorityQueue({ atRisk, expansion }: { atRisk: PriorityQueueRow[
                     )}
                   </td>
                   <td className="px-3 py-3 font-mono font-semibold">{currency(Math.round(row.revenueAtRisk))}</td>
-                  <td className="px-3 py-3 text-slate-600 dark:text-slate-300">{row.nextPlay ?? <span className="text-slate-300 dark:text-slate-600">No open task</span>}</td>
+                  <td className="px-3 py-3 text-slate-600 dark:text-slate-300">
+                    <NextPlayCell row={row} />
+                  </td>
                 </tr>
               ))}
             </tbody>

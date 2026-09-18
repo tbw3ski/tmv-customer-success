@@ -64,6 +64,17 @@ enum ExpansionStatus {
   LOST
 }
 
+enum PendingSignalType {
+  NEW_CLIENT
+  PLACEMENT
+}
+
+enum PendingSignalStatus {
+  PENDING
+  CONFIRMED
+  DISMISSED
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
@@ -79,6 +90,7 @@ model User {
   activityEntries        ActivityEntry[]
   tasksOwned             Task[]
   expansionOpportunities ExpansionOpportunity[]
+  resolvedSignals        PendingSignal[]
 }
 
 model Sponsor {
@@ -171,6 +183,7 @@ model Account {
   activityEntries        ActivityEntry[]
   contacts               Contact[]
   expansionOpportunities ExpansionOpportunity[]
+  matchedSignals         PendingSignal[]
 
   @@index([segmentKey])
   @@index([ownerId])
@@ -317,4 +330,32 @@ model ActivityEntry {
   createdBy   User         @relation(fields: [createdById], references: [id])
 
   @@index([accountId, occurredAt])
+}
+
+// A signal detected from the team's own deal-closed / placement-made Slack
+// channel (via Zapier's structured posts there) — parsed automatically, but
+// never auto-applied: segment/owner/sponsor/account-match all involve
+// judgment the app shouldn't guess silently on. Sits here until a human
+// confirms or dismisses it. See src/lib/slack-signal-parser.ts.
+model PendingSignal {
+  id     String              @id @default(cuid())
+  type   PendingSignalType
+  status PendingSignalStatus @default(PENDING)
+
+  rawText    String // the original Slack message text, kept so a reviewer can sanity-check parsing
+  parsedData Json // label -> value pairs extracted from the message, shape depends on `type`
+
+  matchedAccountId String? // PLACEMENT only: best-guess Account match by name — may be wrong or absent
+  matchedAccount   Account? @relation(fields: [matchedAccountId], references: [id], onDelete: SetNull)
+
+  slackChannelId String?
+  slackMessageTs String?
+
+  createdAt    DateTime  @default(now())
+  resolvedAt   DateTime?
+  resolvedById String?
+  resolvedBy   User?     @relation(fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@unique([slackChannelId, slackMessageTs])
+  @@index([status, createdAt])
 }

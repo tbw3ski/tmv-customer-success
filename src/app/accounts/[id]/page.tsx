@@ -15,6 +15,7 @@ import {
 } from "@/lib/actions/account-actions";
 import { addContactAction, markContactDepartedAction } from "@/lib/actions/contact-actions";
 import { createExpansionOpportunityAction, updateExpansionStatusAction } from "@/lib/actions/expansion-actions";
+import { DraftAndNudge } from "@/components/draft-and-nudge";
 import { formatDistanceToNow } from "date-fns";
 
 function currency(value: number) {
@@ -142,17 +143,20 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
               <div className="space-y-2">
                 {openTasks.length === 0 && <p className="text-sm text-slate-500">No open tasks.</p>}
                 {openTasks.map((task) => (
-                  <div key={task.id} className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 dark:border-slate-800">
+                  <div key={task.id} className="flex items-start justify-between gap-2 rounded-md border border-slate-200 px-3 py-2 dark:border-slate-800">
                     <div>
                       <p className="text-sm font-medium">{task.title}</p>
                       <p className="text-xs text-slate-500">
                         Due {new Date(task.dueDate).toLocaleDateString()} ({formatDistanceToNow(task.dueDate, { addSuffix: true })}) · {task.owner.name}
                       </p>
+                      <div className="mt-1.5">
+                        <DraftAndNudge taskId={task.id} accountId={account.id} draftContent={task.draftContent} nudgeSentAt={task.nudgeSentAt} />
+                      </div>
                     </div>
-                    <form action={completeTaskAction}>
+                    <form action={completeTaskAction} className="shrink-0">
                       <input type="hidden" name="taskId" value={task.id} />
                       <input type="hidden" name="accountId" value={account.id} />
-                      <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+                      <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 text-xs whitespace-nowrap hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
                         Mark done
                       </button>
                     </form>
