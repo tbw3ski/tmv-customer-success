@@ -29,6 +29,27 @@ enum TaskStatus {
   SNOOZED
 }
 
+// Manual, person-set status — independent of the computed health tier /
+// lifecycle stage. This is what the core loop (Slack nudges, the status
+// summary band) reads; it answers "is this still a client we're working,"
+// not "how healthy is it right now."
+enum CoreStatus {
+  ACTIVE
+  DORMANT
+  LOST
+  REVIEW
+}
+
+// How a core-loop nudge was resolved — distinct from TaskStatus so a snooze
+// or a typed note is attributable to a specific Slack response, not just a
+// due-date bump. DONE/SNOOZED mirror TaskStatus; OTHER means the person typed
+// a note instead of clicking Done or Snooze.
+enum NudgeResponseType {
+  DONE
+  SNOOZED
+  OTHER
+}
+
 enum ActivityType {
   NOTE
   EMAIL
@@ -83,12 +104,19 @@ model User {
   role         Role     @default(ACCOUNT_OWNER)
   createdAt    DateTime @default(now())
 
-  slackUserId String? // resolved once via Slack's users.lookupByEmail — enables DM nudges
+  slackUserId    String? // resolved once via Slack's users.lookupByEmail — enables DM nudges
+  personChannelId String? // the standing private channel (app bot + Bray + this person),
+  // reused across every client they touch — core-loop nudges and the weekly
+  // look-ahead post here instead of a bare DM. Set once per person, by hand,
+  // when their channel is created (see README "Slack setup").
 
   ownedAccounts          Account[]              @relation("AccountOwner")
+  salesRepFor            Account[]              @relation("AccountSalesRep")
+  clientPartnerFor       Account[]              @relation("AccountClientPartner")
   scoresGiven            IndicatorScore[]
   activityEntries        ActivityEntry[]
   tasksOwned             Task[]
+  tasksResponded         Task[]                 @relation("TaskRespondedBy")
   expansionOpportunities ExpansionOpportunity[]
   resolvedSignals        PendingSignal[]
 }
@@ -164,6 +192,15 @@ model Account {
   sponsor           Sponsor?   @relation(fields: [sponsorId], references: [id])
   ownerId           String
   owner             User       @relation("AccountOwner", fields: [ownerId], references: [id])
+  // Core-loop ownership (see README "Core loop"): the three roles are
+  // distinct from `owner` above (the originator, kept as-is) — sales rep and
+  // client partner are who gets pinged in Slack when a next step is due.
+  // Nullable during rollout: not every account has these assigned yet.
+  salesRepId        String?
+  salesRep          User?      @relation("AccountSalesRep", fields: [salesRepId], references: [id])
+  clientPartnerId   String?
+  clientPartner     User?      @relation("AccountClientPartner", fields: [clientPartnerId], references: [id])
+  status            CoreStatus @default(ACTIVE) // manual — see CoreStatus doc comment
   segmentKey        String
   segment           SegmentDef @relation(fields: [segmentKey], references: [key])
   ttmRevenue        Float      @default(0)
@@ -316,7 +353,18 @@ model Task {
   slackChannelId String? // the DM channel the nudge was posted to
   slackMessageTs String? // correlates button clicks and thread replies back to this task
 
+  // Core-loop response capture — set by the Done/Snooze/Other buttons in the
+  // person-channel nudge, or the "Other" modal's free text. Distinct from
+  // TaskStatus/dueDate themselves, so there's a record of *how* a nudge was
+  // resolved even though Done and Snooze also mutate those fields directly.
+  responseType  NudgeResponseType?
+  responseNote  String?
+  respondedById String?
+  respondedBy   User?              @relation("TaskRespondedBy", fields: [respondedById], references: [id])
+  respondedAt   DateTime?
+
   @@index([accountId, status, dueDate])
+  @@index([slackChannelId, nudgeSentAt])
 }
 
 model ActivityEntry {

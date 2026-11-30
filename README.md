@@ -95,9 +95,49 @@ The MVP uses manual entry and CSV import only. The data model is shaped so each 
 | Call recordings / meeting notes | `ActivityEntry` (type `MEETING`), and as a future source for AI-assisted indicator scoring proposals (per the leadership deck: "AI proposes weekly score changes from activity data, the owner approves") |
 | Automated structured pings ("did you do your 90-day follow-up?") | `Task` generation already exists (`generatePostPlacementTasks`, `generatePlaybookTasksAction`); wiring these to email/Slack notifications is the next step once an outbound integration exists |
 
+## Core loop
+
+A minimal, parallel ownership/notification model, added on top of the scoring
+engine above rather than replacing it (that stays live and untouched):
+
+- **Three roles per account**, all nullable during rollout: `Account.owner`
+  (the existing originator), `Account.salesRep`, `Account.clientPartner`.
+  Only the sales rep and client partner get pinged — the owner field's
+  meaning is unchanged.
+- **`Account.status`** (`ACTIVE` / `DORMANT` / `LOST` / `REVIEW`) — a manual
+  field, independent of the computed health tier/lifecycle stage. This is
+  what a status-only summary view should read, not the score.
+- **Person-channels, not DMs**: each of the fixed set of people who ever hold
+  a sales-rep/client-partner role gets one standing private Slack channel
+  (app bot + Bray + that person), set once via `User.personChannelId`. See
+  `scripts/set-core-loop-roles.ts` for a one-shot way to wire up the 5
+  current role-holders (Danny/Mark as sales reps; Tyler/T'fani/Nick B as
+  client partners) and assign accounts to them — there's no admin UI for
+  this yet, intentionally, since it's a one-time setup, not a recurring edit.
+- **Due-today nudges** (`/api/cron/core-loop-nudges`, `src/lib/core-loop-automation.ts`):
+  for every OPEN task due *today* (not after it's overdue), posts into the
+  sales rep's and client partner's channel with Done / Snooze 3 days / Other
+  buttons. "Other" opens a Slack modal for a free-text update instead of
+  changing the due date or status.
+  - It reuses the existing `Task` model's `nudgeSentAt`/`slackChannelId`/`slackMessageTs`
+    fields and the existing `/api/slack/interactions` route (extended, not
+    replaced — the original `task_mark_done`/`task_snooze` owner-DM actions
+    from Phase B still work exactly as before).
+- **Monday weekly look-ahead** (`/api/cron/weekly-lookahead`): one read-only
+  message per person previewing every OPEN task due in the next 7 days
+  across their accounts. No buttons — this is a preview, not a nudge.
+- **Note on Vercel Hobby plan cron limits**: this adds two cron jobs to the
+  one that already existed (3 total). Hobby accounts are capped at 2 cron
+  jobs — if this is still on Hobby, either upgrade or fold
+  `core-loop-nudges` into the existing `/api/cron/daily` handler.
+
+What the core loop deliberately does **not** touch: health scoring, segments,
+tiers, playbooks, and the Loxo/Lightfield monitoring design stay exactly as
+documented above and in the planning doc — all deferred, none deleted.
+
 ## What's intentionally out of scope for this MVP
 
-- No email/Slack notifications — tasks and reminders surface in-app only.
+- No email/Slack notifications — tasks and reminders surface in-app only. *(Superseded in part by the core loop above — Slack outreach-draft nudges, button responses, due-today nudges, and the weekly look-ahead are now live when `SLACK_BOT_TOKEN`/`SLACK_SIGNING_SECRET` are set.)*
 - No background job runner — scoring recomputes synchronously on write; recurring task generation is a manual "generate this period's tasks" action rather than a scheduled job.
 - No CSV import for indicator scores — only for account records. Scores are entered in-app.
 - Auth is deliberately simple (email/password, 2 roles) — no SSO, no per-account permission scoping beyond Admin vs. Account Owner.
