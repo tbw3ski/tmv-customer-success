@@ -39,7 +39,7 @@ async function main() {
   const byName = new Map<string, string>(); // name -> userId
 
   for (const p of PEOPLE) {
-    if (!p.email) {
+    if (!p.email.trim()) {
       console.warn(`[skip] ${p.name} has no email set — edit PEOPLE in this script first`);
       continue;
     }
