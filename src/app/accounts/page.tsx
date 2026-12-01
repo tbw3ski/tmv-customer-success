@@ -1,8 +1,16 @@
 import { requireUser } from "@/lib/auth-helpers";
-import { getFilterOptions, getFilteredAccounts } from "@/lib/accounts-data";
+import { getFilterOptions, getFilteredAccounts, type AccountFilters } from "@/lib/accounts-data";
 import { Badge } from "@/components/ui/badge";
 import { tierColorClasses } from "@/lib/tier-style";
+import { CORE_STATUS_ORDER, CORE_STATUS_LABEL } from "@/lib/dashboard-data";
 import Link from "next/link";
+
+const STATUS_BADGE_CLASSES: Record<string, string> = {
+  ACTIVE: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  REVIEW: "bg-amber-50 text-amber-700 border-amber-200",
+  DORMANT: "bg-slate-100 text-slate-600 border-slate-200",
+  LOST: "bg-rose-50 text-rose-700 border-rose-200",
+};
 
 function currency(value: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
@@ -13,11 +21,12 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
   const params = await searchParams;
   const get = (key: string) => (typeof params[key] === "string" ? (params[key] as string) : undefined);
 
-  const filters = {
+  const filters: AccountFilters = {
     segmentKey: get("segment"),
     tierKey: get("tier"),
     ownerId: get("owner"),
     sponsorId: get("sponsor"),
+    status: get("status") as AccountFilters["status"],
     search: get("q"),
   };
 
@@ -62,6 +71,16 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
             ))}
           </select>
         </FilterField>
+        <FilterField label="Status">
+          <select name="status" defaultValue={filters.status ?? ""} className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
+            <option value="">All</option>
+            {CORE_STATUS_ORDER.map((key) => (
+              <option key={key} value={key}>
+                {CORE_STATUS_LABEL[key]}
+              </option>
+            ))}
+          </select>
+        </FilterField>
         <FilterField label="Sponsor">
           <select name="sponsor" defaultValue={filters.sponsorId ?? ""} className="rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800">
             <option value="">All</option>
@@ -85,12 +104,15 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
           <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <tr>
               <th className="px-4 py-2">Account</th>
+              <th className="px-4 py-2">Status</th>
               <th className="px-4 py-2">Segment</th>
               <th className="px-4 py-2">Health</th>
-              <th className="px-4 py-2">Owner</th>
+              <th className="px-4 py-2">Originator</th>
+              <th className="px-4 py-2">Sales rep</th>
+              <th className="px-4 py-2">Client partner</th>
               <th className="px-4 py-2">Sponsor</th>
               <th className="px-4 py-2">TTM revenue</th>
-              <th className="px-4 py-2">Next action due</th>
+              <th className="px-4 py-2">Next step due</th>
             </tr>
           </thead>
           <tbody>
@@ -104,6 +126,11 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
                       {account.name}
                     </Link>
                   </td>
+                  <td className="px-4 py-2">
+                    <Badge colorClasses={STATUS_BADGE_CLASSES[account.status] ?? STATUS_BADGE_CLASSES.ACTIVE}>
+                      {CORE_STATUS_LABEL[account.status as keyof typeof CORE_STATUS_LABEL]}
+                    </Badge>
+                  </td>
                   <td className="px-4 py-2">{account.segment.label}</td>
                   <td className="px-4 py-2">
                     {isDropped ? (
@@ -115,6 +142,8 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
                     )}
                   </td>
                   <td className="px-4 py-2">{account.owner.name}</td>
+                  <td className="px-4 py-2">{account.salesRep?.name ?? "—"}</td>
+                  <td className="px-4 py-2">{account.clientPartner?.name ?? "—"}</td>
                   <td className="px-4 py-2">{account.sponsor?.name ?? "—"}</td>
                   <td className="px-4 py-2">{currency(account.ttmRevenue)}</td>
                   <td className="px-4 py-2">

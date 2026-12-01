@@ -11,6 +11,8 @@ import { Card, CardHeader, CardBody } from "@/components/ui/card";
 import { PriorityQueue } from "@/components/priority-queue";
 import { PendingSignals } from "@/components/pending-signals";
 import { getPendingSignals, getPendingSignalFormOptions } from "@/lib/pending-signals-data";
+import { getCoreLoopStatusSummary } from "@/lib/dashboard-data";
+import { StatusSummaryBand } from "@/components/status-summary-band";
 import { TIER_COLOR_VAR, LIFECYCLE_COLOR_VAR } from "@/lib/tier-style";
 import { DROPPED_TIER_KEY } from "@/lib/health-scoring";
 import Link from "next/link";
@@ -32,13 +34,14 @@ function KpiTile({ label, value, caption }: { label: string; value: React.ReactN
 
 export default async function DashboardPage() {
   await requireUser();
-  const [overview, tasks, openExpansions, priorityQueue, pendingSignals, signalFormOptions] = await Promise.all([
+  const [overview, tasks, openExpansions, priorityQueue, pendingSignals, signalFormOptions, statusSummary] = await Promise.all([
     getPortfolioOverview(),
     getOverdueAndUpcomingTasks(),
     getOpenExpansionOpportunities(),
     getPriorityQueue(),
     getPendingSignals(),
     getPendingSignalFormOptions(),
+    getCoreLoopStatusSummary(),
   ]);
 
   const droppedCount = overview.tierCounts.get(DROPPED_TIER_KEY) ?? 0;
@@ -71,6 +74,13 @@ export default async function DashboardPage() {
           Every client, one owner, one lifecycle stage, one next play. Ranked by where the next hour of account work returns the most — not
           alphabetically.
         </p>
+      </div>
+
+      <div>
+        <h2 className="font-display mb-2 text-sm font-semibold tracking-wide text-slate-900 uppercase dark:text-slate-100">
+          Summary — status only, no score
+        </h2>
+        <StatusSummaryBand total={statusSummary.total} counts={statusSummary.counts} activeDueThisWeek={statusSummary.activeDueThisWeek} />
       </div>
 
       <PendingSignals signals={pendingSignals} options={signalFormOptions} />

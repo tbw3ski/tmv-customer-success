@@ -7,6 +7,7 @@ export type AccountFilters = {
   tierKey?: string;
   ownerId?: string;
   sponsorId?: string;
+  status?: "ACTIVE" | "DORMANT" | "LOST" | "REVIEW";
   search?: string;
 };
 
@@ -37,9 +38,10 @@ export async function getFilteredAccounts(filters: AccountFilters) {
       segmentKey: filters.segmentKey || undefined,
       ownerId: filters.ownerId || undefined,
       sponsorId: filters.sponsorId || undefined,
+      status: filters.status || undefined,
       name: filters.search ? { contains: filters.search, mode: "insensitive" } : undefined,
     },
-    include: { owner: true, sponsor: true, segment: true },
+    include: { owner: true, sponsor: true, segment: true, salesRep: true, clientPartner: true },
     orderBy: { name: "asc" },
   });
 
@@ -61,7 +63,7 @@ export async function getFilteredAccounts(filters: AccountFilters) {
 export async function getAccountDetail(accountId: string) {
   const account = await prisma.account.findUnique({
     where: { id: accountId },
-    include: { owner: true, sponsor: true, segment: true },
+    include: { owner: true, sponsor: true, segment: true, salesRep: true, clientPartner: true },
   });
   if (!account) return null;
 

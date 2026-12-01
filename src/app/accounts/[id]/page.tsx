@@ -5,6 +5,14 @@ import { Card, CardHeader, CardBody } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { tierColorClasses, SCORE_VALUE_CLASSES, SCORE_VALUE_LABEL } from "@/lib/tier-style";
 import { LIFECYCLE_STAGE_LABEL } from "@/lib/lifecycle";
+import { CORE_STATUS_LABEL } from "@/lib/dashboard-data";
+
+const STATUS_BADGE_CLASSES: Record<string, string> = {
+  ACTIVE: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  REVIEW: "bg-amber-50 text-amber-700 border-amber-200",
+  DORMANT: "bg-slate-100 text-slate-600 border-slate-200",
+  LOST: "bg-rose-50 text-rose-700 border-rose-200",
+};
 import {
   updateIndicatorScoreAction,
   updateAccountFieldsAction,
@@ -61,8 +69,11 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
         <div>
           <h1 className="font-display text-2xl text-brand-navy dark:text-white">{account.name}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            {account.segment.label} · Owner {account.owner.name} · {currency(account.ttmRevenue)} TTM
+            {account.segment.label} · Originator {account.owner.name} · {currency(account.ttmRevenue)} TTM
             {account.sponsor && <> · Sponsor {account.sponsor.name}</>}
+          </p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Sales rep {account.salesRep?.name ?? "—"} · Client partner {account.clientPartner?.name ?? "—"}
           </p>
           <p className="mt-1 text-sm">
             <span className="font-medium text-slate-600 dark:text-slate-300">Next action: </span>
@@ -76,6 +87,9 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Badge colorClasses={STATUS_BADGE_CLASSES[account.status] ?? STATUS_BADGE_CLASSES.ACTIVE}>
+            {CORE_STATUS_LABEL[account.status as keyof typeof CORE_STATUS_LABEL]}
+          </Badge>
           {health?.lifecycleStage && (
             <Badge colorClasses={tierColorClasses("slate")}>{LIFECYCLE_STAGE_LABEL[health.lifecycleStage]}</Badge>
           )}
@@ -245,6 +259,34 @@ export default async function AccountDetailPage({ params }: PageProps<"/accounts
                 </Field>
                 <Field label="Owner">
                   <select name="ownerId" defaultValue={account.ownerId} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
+                    {owners.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Status">
+                  <select name="status" defaultValue={account.status} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
+                    <option value="ACTIVE">Active</option>
+                    <option value="REVIEW">Review</option>
+                    <option value="DORMANT">Dormant</option>
+                    <option value="LOST">Lost</option>
+                  </select>
+                </Field>
+                <Field label="Sales rep">
+                  <select name="salesRepId" defaultValue={account.salesRepId ?? ""} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
+                    <option value="">Unassigned</option>
+                    {owners.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Client partner">
+                  <select name="clientPartnerId" defaultValue={account.clientPartnerId ?? ""} className="w-full rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
+                    <option value="">Unassigned</option>
                     {owners.map((o) => (
                       <option key={o.id} value={o.id}>
                         {o.name}

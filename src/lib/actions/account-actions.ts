@@ -53,6 +53,12 @@ export async function updateAccountFieldsAction(formData: FormData) {
       segmentKey: String(formData.get("segmentKey")),
       ownerId: String(formData.get("ownerId")),
       sponsorId: (formData.get("sponsorId") as string) || null,
+      // Core loop — distinct from the owner/segment above. Status is the
+      // manual active/dormant/lost/review field; salesRep/clientPartner are
+      // who gets pinged in Slack. All optional during rollout.
+      salesRepId: (formData.get("salesRepId") as string) || null,
+      clientPartnerId: (formData.get("clientPartnerId") as string) || null,
+      status: (formData.get("status") as "ACTIVE" | "DORMANT" | "LOST" | "REVIEW") || "ACTIVE",
       ttmRevenue: Number(formData.get("ttmRevenue") ?? 0),
       searchesCompleted: Number(formData.get("searchesCompleted") ?? 0),
       lastPlacementDate: lastPlacementDateRaw ? new Date(lastPlacementDateRaw) : null,

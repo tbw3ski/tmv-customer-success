@@ -68,6 +68,44 @@ export async function getPortfolioOverview() {
 export const LIFECYCLE_STAGE_ORDER: LifecycleStage[] = ["NEW", "ACTIVE_SEARCH", "WARM_QUIET", "AT_RISK", "DROPPED"];
 export { LIFECYCLE_STAGE_LABEL };
 
+export type CoreStatusKey = "ACTIVE" | "DORMANT" | "REVIEW" | "LOST";
+
+export const CORE_STATUS_ORDER: CoreStatusKey[] = ["ACTIVE", "REVIEW", "DORMANT", "LOST"];
+export const CORE_STATUS_LABEL: Record<CoreStatusKey, string> = {
+  ACTIVE: "Active",
+  REVIEW: "Review",
+  DORMANT: "Dormant",
+  LOST: "Lost",
+};
+
+/**
+ * Status-only summary — counts by Account.status (the manual core-loop field),
+ * deliberately not the computed health score/tier. This is what the
+ * dashboard's top-of-page summary band reads: "how many are active, how many
+ * are dormant," nothing weighted or scored.
+ */
+export async function getCoreLoopStatusSummary() {
+  const grouped = await prisma.account.groupBy({ by: ["status"], _count: { _all: true } });
+  const counts = new Map<CoreStatusKey, number>(CORE_STATUS_ORDER.map((k) => [k, 0]));
+  let total = 0;
+  for (const row of grouped) {
+    counts.set(row.status as CoreStatusKey, row._count._all);
+    total += row._count._all;
+  }
+
+  const now = new Date();
+  const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const activeDueThisWeek = await prisma.task.count({
+    where: {
+      status: "OPEN",
+      dueDate: { gte: now, lte: in7Days },
+      account: { status: "ACTIVE" },
+    },
+  });
+
+  return { total, counts, activeDueThisWeek };
+}
+
 /** Composite-score delta (0-100 scale) between an account's two most recent snapshots, when both exist. */
 async function getRecentScoreDeltas(accountIds: string[]): Promise<Map<string, number>> {
   if (accountIds.length === 0) return new Map();
